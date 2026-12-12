@@ -70,10 +70,13 @@ Local CLI runs stay on your machine and do **not** clutter `claude.ai`, `chatgpt
 
 Because the CLIs and your project folders live on your personal machine, the cleanest way to access the web UI from your phone or another laptop on the **Cloudflare Free plan** is a **named Cloudflare Tunnel + Cloudflare Zero Trust Access**:
 
-1. Build the frontend once so FastAPI serves both UI and API on port `8001`:
+1. Start the app in single-port mode (`127.0.0.1:8001`, serving both the built UI and `/api/*` on the same origin):
    ```bash
-   npm run build --prefix frontend
-   FRONTEND_DIST_DIR=./frontend/dist LLM_COUNCIL_ADMIN_TOKEN="$(openssl rand -hex 32)" uv run python -m backend.main
+   ./scripts/start-tunnel-host.sh
    ```
-2. Install `cloudflared` and create a **named tunnel** (avoid Quick Tunnels, which do not support SSE streaming) pointing your subdomain (e.g. `counsel.yourdomain.com`) to `http://127.0.0.1:8001`.
-3. In **Cloudflare Zero Trust → Access → Applications** (free up to 50 users), add a Self-Hosted application for `counsel.yourdomain.com` allowing only your own email/identity provider.
+   *(This builds `frontend/dist` automatically on first run and writes `frontend/dist/config.js` so HTTPS tunnel requests use same-origin API URLs.)*
+2. Install `cloudflared` on your personal machine (`brew install cloudflared` on macOS, `winget install Cloudflare.cloudflared` on Windows, or official Linux package).
+3. Copy your tunnel's connector token from **Cloudflare Zero Trust → Networks → Tunnels → `the-ai-counsel` → Configure**, then either:
+   - Install it once as a background service (`sudo cloudflared service install <TOKEN>`), **or**
+   - Put `CLOUDFLARE_TUNNEL_TOKEN=<TOKEN>` in your local `.env` (gitignored) and `./scripts/start-tunnel-host.sh` will start both the app and `cloudflared` together.
+4. Protect the hostname with **Cloudflare Zero Trust → Access → Applications** (free up to 50 users) so only your own email can reach it.
