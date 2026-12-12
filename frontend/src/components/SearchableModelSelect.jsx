@@ -28,8 +28,20 @@ export default function SearchableModelSelect({
     const isXaiOAuth = model.id?.startsWith('xai-oauth:') || model.source === 'xai-oauth';
     const isOpenAiOAuth = model.id?.startsWith('openai-oauth:') || model.source === 'openai-oauth';
     const isCopilot = model.id?.startsWith('github-copilot:') || model.source === 'github-copilot';
+    const isCliClaude = model.id?.startsWith('cli-claude:') || model.source === 'cli-claude';
+    const isCliCodex = model.id?.startsWith('cli-codex:') || model.source === 'cli-codex';
+    const isCliAgy = model.id?.startsWith('cli-agy:') || model.source === 'cli-agy';
+    const isCliGemini = model.id?.startsWith('cli-gemini:') || model.source === 'cli-gemini';
 
-    if (isOpenRouter) {
+    if (isCliClaude) {
+      groupLabel = 'Claude Code (Local CLI)';
+    } else if (isCliCodex) {
+      groupLabel = 'OpenAI Codex (Local CLI)';
+    } else if (isCliAgy) {
+      groupLabel = 'Antigravity / Gemini (Local CLI)';
+    } else if (isCliGemini) {
+      groupLabel = 'Gemini CLI (Local CLI)';
+    } else if (isOpenRouter) {
       groupLabel = 'OpenRouter (Cloud)';
     } else if (isOllama) {
       groupLabel = 'Local (Ollama)';
@@ -56,9 +68,10 @@ export default function SearchableModelSelect({
 
   // Convert to react-select grouped format
   const providerOrder = [
+    'Claude Code (Local CLI)', 'OpenAI Codex (Local CLI)', 'Antigravity / Gemini (Local CLI)', 'Gemini CLI (Local CLI)',
+    'ChatGPT Plus/Pro (Subscription)', 'xAI SuperGrok (Subscription)', 'GitHub Copilot (Subscription)',
     'OpenAI (Direct)', 'Anthropic (Direct)', 'Google (Direct)', 'Mistral (Direct)', 'DeepSeek (Direct)',
     'Groq (Direct)',
-    'xAI SuperGrok (Subscription)', 'ChatGPT Plus/Pro (Subscription)', 'GitHub Copilot (Subscription)',
     'OpenRouter (Cloud)',
     'Local (Ollama)'
   ];

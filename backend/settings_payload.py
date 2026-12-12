@@ -122,6 +122,8 @@ def build_settings_response(settings=None) -> Dict[str, Any]:
         "convergence_threshold": settings.convergence_threshold,
         "show_free_only": settings.show_free_only,
         "execution_mode": settings.execution_mode,
+        "local_cli_config": settings.local_cli_config,
+        "active_project_id": settings.active_project_id,
     }
 
 

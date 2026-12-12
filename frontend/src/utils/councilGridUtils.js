@@ -26,10 +26,18 @@ export const PROVIDER_CONFIG = {
   'xai-oauth': { color: '#ffffff', label: 'xAI SuperGrok', logo: null, icon: '𝕏' },
   'openai-oauth': { color: '#10a37f', label: 'ChatGPT', logo: openaiLogo },
   'github-copilot': { color: '#24292f', label: 'GitHub Copilot', logo: null, icon: '🐙' },
+  'cli-claude': { color: '#d97757', label: 'Claude CLI', logo: anthropicLogo },
+  'cli-codex': { color: '#10a37f', label: 'Codex CLI', logo: openaiLogo },
+  'cli-agy': { color: '#4285f4', label: 'Antigravity CLI', logo: googleLogo },
+  'cli-gemini': { color: '#34a853', label: 'Gemini CLI', logo: googleLogo },
   default: { color: '#888888', label: 'Model', logo: null, icon: '🤖' },
 };
 
 const PROVIDER_PREFIXES = [
+  ['cli-claude:', 'cli-claude'],
+  ['cli-codex:', 'cli-codex'],
+  ['cli-agy:', 'cli-agy'],
+  ['cli-gemini:', 'cli-gemini'],
   ['github-copilot:', 'github-copilot'],
   ['openai-oauth:', 'openai-oauth'],
   ['xai-oauth:', 'xai-oauth'],

@@ -53,11 +53,14 @@ export function countStoredCredentials(settings) {
   return flags.filter((k) => settings[k]).length;
 }
 
-/** True when at least one LLM source is usable (API key, OAuth, custom endpoint, or Ollama). */
+import { hasAnyEnabledLocalCli } from './localCliProviders';
+
+/** True when at least one LLM source is usable (API key, OAuth, local CLI, custom endpoint, or Ollama). */
 export function hasConfiguredProviders(settings, { ollamaConnected = false } = {}) {
   const ep = settings?.enabled_providers || {};
   // Reachable Ollama only counts when the provider is enabled (Connect), not merely detected.
   if (ollamaConnected && ep.ollama) return true;
+  if (hasAnyEnabledLocalCli(settings)) return true;
   if (settings?.custom_endpoint_url) return true;
   if (!settings) return false;
   const llmFlags = [

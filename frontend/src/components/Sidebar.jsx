@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { formatDatePart, formatTimePart } from '../utils/dateFormat';
 import { formatSidebarCost, sidebarCostTooltip } from '../utils/formatCost';
+import ProjectSwitcher from './ProjectSwitcher';
 import { useI18n } from '../i18n';
 import './Sidebar.css';
 
@@ -24,17 +25,27 @@ export default function Sidebar({
   onClose,
   onGoHome,
   dateFormat = 'auto',
+  projects = [],
+  activeProjectId = null,
+  onSelectProject,
+  onManageProjects,
+  filterByProject = false,
+  onToggleFilterByProject,
 }) {
   const { t } = useI18n();
   const [confirmingDelete, setConfirmingDelete] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
 
   const filteredConversations = conversations.filter(conv => {
+    if (filterByProject && activeProjectId && conv.project_id !== activeProjectId) {
+      return false;
+    }
     if (!searchQuery.trim()) return true;
     const query = searchQuery.toLowerCase();
     const haystack = [
       getConversationTitle(conv),
       conv.run_summary || '',
+      conv.project_name || '',
     ].join(' ').toLowerCase();
     return haystack.includes(query);
   });
@@ -85,6 +96,16 @@ export default function Sidebar({
           ⚙️
         </button>
       </div>
+
+      {/* Active Project Switcher */}
+      <ProjectSwitcher
+        projects={projects}
+        activeProjectId={activeProjectId}
+        onSelectProject={onSelectProject}
+        onManageProjects={onManageProjects}
+        filterByProject={filterByProject}
+        onToggleFilterByProject={onToggleFilterByProject}
+      />
 
       {/* Mode Actions */}
       <div className="sidebar-actions">
@@ -152,6 +173,11 @@ export default function Sidebar({
                     {mode === 'advisors' ? 'ADV' : 'CNC'}
                   </span>
                   <span className="conversation-title-text conversation-item-clamp">{displayTitle}</span>
+                  {conv.project_name && (
+                    <span className="conv-project-pill" title={conv.project_name}>
+                      📁 {conv.project_name}
+                    </span>
+                  )}
                 </div>
                 {conv.run_summary && (
                   <div className="conversation-run-summary conversation-item-clamp" title={conv.run_summary}>

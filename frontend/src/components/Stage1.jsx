@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Skeleton from './common/Skeleton';
 import { getModelVisuals, getShortModelName } from '../utils/modelHelpers';
 import { copyToClipboard } from '../utils/clipboard';
@@ -10,13 +10,8 @@ import './Stage1.css';
 export default function Stage1({ responses, startTime, endTime }) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState(0);
-
-  // Reset activeTab if it becomes out of bounds
-  useEffect(() => {
-    if (responses && responses.length > 0 && activeTab >= responses.length) {
-      setActiveTab(responses.length - 1);
-    }
-  }, [responses, activeTab]);
+  const [isCopied, setIsCopied] = useState(false);
+  const [resumeCopied, setResumeCopied] = useState(false);
 
   if (!responses || responses.length === 0) {
     return null;
@@ -31,14 +26,6 @@ export default function Stage1({ responses, startTime, endTime }) {
   // Get visuals for current tab
   const currentVisuals = getModelVisuals(currentResponse?.model);
 
-  // Copy functionality
-  const [isCopied, setIsCopied] = useState(false);
-
-  // Reset copy state when tab changes
-  useEffect(() => {
-    setIsCopied(false);
-  }, [activeTab]);
-
   const handleCopy = async () => {
     const textToCopy = typeof currentResponse.response === 'string'
       ? currentResponse.response
@@ -50,6 +37,15 @@ export default function Stage1({ responses, startTime, endTime }) {
     if (copied) {
       setIsCopied(true);
       setTimeout(() => setIsCopied(false), 2000);
+    }
+  };
+
+  const handleCopyResume = async () => {
+    if (!currentResponse?.cli_resume_command) return;
+    const copied = await copyToClipboard(currentResponse.cli_resume_command);
+    if (copied) {
+      setResumeCopied(true);
+      setTimeout(() => setResumeCopied(false), 2500);
     }
   };
 
@@ -76,7 +72,11 @@ export default function Stage1({ responses, startTime, endTime }) {
             <button
               key={index}
               className={`tab ${safeActiveTab === index ? 'active' : ''} ${resp?.error ? 'tab-error' : ''}`}
-              onClick={() => setActiveTab(index)}
+              onClick={() => {
+                setActiveTab(index);
+                setIsCopied(false);
+                setResumeCopied(false);
+              }}
               style={safeActiveTab === index ? { borderColor: visuals.color, color: visuals.color } : {}}
               title={resp?.model}
             >
@@ -105,6 +105,26 @@ export default function Stage1({ responses, startTime, endTime }) {
           </div>
 
           <div className="header-actions">
+            {!hasError && currentResponse?.cli_resume_command && (
+              <button
+                className={`copy-button ${resumeCopied ? 'copied' : ''}`}
+                onClick={handleCopyResume}
+                title={currentResponse.cli_resume_command}
+              >
+                {resumeCopied ? (
+                  <>
+                    <span className="icon">✓</span>
+                    <span className="label">{t('Command Copied')}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="icon">⌘</span>
+                    <span className="label">{t('Resume in CLI')}</span>
+                  </>
+                )}
+              </button>
+            )}
+
             {!hasError && (
               <button
                 className={`copy-button ${isCopied ? 'copied' : ''}`}

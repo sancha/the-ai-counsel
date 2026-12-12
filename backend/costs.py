@@ -45,8 +45,20 @@ _SUPPORTED_PROVIDER_PREFIXES = {
     "opencode-go",
     "xai-oauth",
     "github-copilot",
+    "cli-claude",
+    "cli-codex",
+    "cli-agy",
+    "cli-gemini",
 }
-_SUBSCRIPTION_OAUTH_PROVIDERS = {"xai-oauth", "openai-oauth", "github-copilot"}
+_SUBSCRIPTION_OAUTH_PROVIDERS = {
+    "xai-oauth",
+    "openai-oauth",
+    "github-copilot",
+    "cli-claude",
+    "cli-codex",
+    "cli-agy",
+    "cli-gemini",
+}
 _OPENCODE_PROVIDERS = {"opencode-zen", "opencode-go"}
 
 # OpenCode Zen / Go published per-1M-token prices. Keys are the native model id

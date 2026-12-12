@@ -126,6 +126,9 @@ export default function ChatInterface({
     debateRounds = 1,
     autoConverge = true,
     convergenceThreshold = 2,
+    projects = [],
+    activeProjectId = null,
+    onChangeConversationProject,
 }) {
     const { t } = useI18n();
     const [input, setInput] = useState('');
@@ -243,6 +246,49 @@ export default function ChatInterface({
 
     return (
         <div className="chat-interface">
+            {/* Active Project Context Bar */}
+            {(projects.length > 0 || conversation?.project_id) && (() => {
+                const effectiveProjectId = conversation?.project_id ?? activeProjectId ?? '';
+                const effectiveProject = projects.find((p) => p.id === effectiveProjectId) || null;
+                return (
+                    <div className="chat-project-bar">
+                        <div className="chat-project-bar__left">
+                            <span>📁</span>
+                            <select
+                                aria-label={t('Conversation Project')}
+                                className="chat-project-bar__select"
+                                value={effectiveProjectId}
+                                disabled={isLoading}
+                                onChange={(e) => onChangeConversationProject?.(e.target.value || null)}
+                            >
+                                <option value="">🌐 {t('General (No Project)')}</option>
+                                {projects.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                        {p.name}
+                                    </option>
+                                ))}
+                            </select>
+                            {effectiveProject && (
+                                <span className="chat-project-bar__path" title={effectiveProject.path}>
+                                    {effectiveProject.path}
+                                </span>
+                            )}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            {effectiveProject?.read_only && (
+                                <span className="chat-project-bar__readonly">🔒 {t('Read-only CLI mode')}</span>
+                            )}
+                            <button
+                                type="button"
+                                className="debate-config-bar__link"
+                                onClick={() => onOpenSettings?.('projects')}
+                            >
+                                {t('Manage Projects')}
+                            </button>
+                        </div>
+                    </div>
+                );
+            })()}
             {/* Messages Area */}
             <div className="messages-area" ref={messagesContainerRef}>
                 {mode === 'advisors' && conversation.messages.length === 0 ? (
@@ -353,6 +399,8 @@ export default function ChatInterface({
                                         isLoading={isLoading}
                                         stage2AnchorRef={stage2AnchorRef}
                                         stage3AnchorRef={stage3AnchorRef}
+                                        userQuestion={index > 0 && conversation.messages[index - 1]?.role === 'user' ? (conversation.messages[index - 1].content || '') : ''}
+                                        projectName={conversation.project_name || projects.find((p) => p.id === (conversation.project_id ?? activeProjectId))?.name || ''}
                                     />
                                 )}
                             </div>
@@ -485,6 +533,8 @@ function CouncilMessageRenderer({
     isLoading,
     stage2AnchorRef,
     stage3AnchorRef,
+    userQuestion = '',
+    projectName = '',
 }) {
     const { t } = useI18n();
     const [selectedRound, setSelectedRound] = useState(null);
@@ -642,6 +692,8 @@ function CouncilMessageRenderer({
                         labelToModel={displayMetadata.label_to_model}
                         startTime={msg.timers?.stage3Start}
                         endTime={msg.timers?.stage3End}
+                        userQuestion={userQuestion}
+                        projectName={projectName}
                     />
                 )}
             </div>

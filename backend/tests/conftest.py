@@ -122,6 +122,19 @@ def _isolate_credentials_file(tmp_path, monkeypatch, request):
     )
 
 
+@pytest.fixture(autouse=True)
+def _isolate_projects_file(tmp_path, monkeypatch, request):
+    """Point the projects registry at tmp_path so tests never touch data/projects.json."""
+    if request.node.get_closest_marker("real_settings_file"):
+        return
+
+    from backend import projects as projects_module
+
+    monkeypatch.setattr(
+        projects_module, "PROJECTS_FILE", tmp_path / "projects.json"
+    )
+
+
 @pytest.fixture
 def fake_keyring(monkeypatch):
     """Route all keyring traffic to an in-memory store for this test."""

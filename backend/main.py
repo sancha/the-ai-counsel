@@ -393,6 +393,7 @@ app.add_middleware(
 class CreateConversationRequest(BaseModel):
     """Request to create a new conversation."""
     mode: str = "council"
+    project_id: Optional[str] = None
 
 
 class StartDebateRequest(BaseModel):
@@ -406,6 +407,7 @@ class StartDebateRequest(BaseModel):
     web_search: bool = False
     search_provider: Optional[str] = None
     documents: Optional[List[Dict[str, Any]]] = None
+    project_id: Optional[str] = None
 
 
 ExecutionMode = Literal["chat_only", "chat_ranking", "full"]
@@ -420,6 +422,7 @@ class SendMessageRequest(BaseModel):
     chairman_model: Optional[str] = None
     debate_rounds: Optional[int] = None
     documents: Optional[List[Dict[str, Any]]] = None
+    project_id: Optional[str] = None
 
 
 class AskRequest(BaseModel):
@@ -676,6 +679,8 @@ class ConversationMetadata(BaseModel):
     title: str
     mode: str = "council"
     message_count: int
+    project_id: Optional[str] = None
+    project_name: Optional[str] = None
     run_summary: Optional[str] = None
     total_cost: Optional[float] = None
     cost_status: Optional[str] = None
@@ -688,10 +693,14 @@ class Conversation(BaseModel):
     created_at: str
     title: str
     mode: str = "council"
+    project_id: Optional[str] = None
+    project_name: Optional[str] = None
     messages: List[Dict[str, Any]]
 
 
-
+class UpdateConversationProjectRequest(BaseModel):
+    """Request to assign or clear a conversation's project."""
+    project_id: Optional[str] = None
 
 
 @app.get("/api/health")
@@ -719,17 +728,63 @@ async def root():
 
 
 @app.get("/api/conversations", response_model=List[ConversationMetadata])
-async def list_conversations():
-    """List all conversations (metadata only)."""
-    return storage.list_conversations()
+async def list_conversations(project_id: Optional[str] = None):
+    """List all conversations (metadata only), optionally filtered by project_id."""
+    convs = storage.list_conversations()
+    if project_id == "__none__":
+        return [c for c in convs if not c.get("project_id")]
+    if project_id:
+        return [c for c in convs if c.get("project_id") == project_id]
+    return convs
 
 
 @app.post("/api/conversations", response_model=Conversation)
 async def create_conversation(request: CreateConversationRequest):
     """Create a new conversation."""
+    from . import projects as projects_store
+
     conversation_id = str(uuid.uuid4())
-    conversation = storage.create_conversation(conversation_id, mode=request.mode)
+    effective_project_id = request.project_id
+    if effective_project_id is None:
+        effective_project_id = getattr(get_settings(), "active_project_id", None)
+    project_name = None
+    if effective_project_id:
+        proj = projects_store.get_project(effective_project_id)
+        if proj:
+            project_name = proj["name"]
+            projects_store.touch_project(effective_project_id)
+        else:
+            effective_project_id = None
+    conversation = storage.create_conversation(
+        conversation_id,
+        mode=request.mode,
+        project_id=effective_project_id,
+        project_name=project_name,
+    )
     return conversation
+
+
+@app.patch("/api/conversations/{conversation_id}/project", response_model=Conversation)
+async def set_conversation_project(conversation_id: str, request: UpdateConversationProjectRequest):
+    """Assign or clear the project linked to a conversation."""
+    from . import projects as projects_store
+
+    project_id = request.project_id or None
+    project_name = None
+    if project_id:
+        proj = projects_store.get_project(project_id)
+        if proj is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        project_name = proj["name"]
+        projects_store.touch_project(project_id)
+    updated = storage.update_conversation_project(
+        conversation_id,
+        project_id=project_id,
+        project_name=project_name,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return updated
 
 
 @app.get("/api/conversations/{conversation_id}", response_model=Conversation)
@@ -1781,6 +1836,8 @@ class UpdateSettingsRequest(BaseModel):
     advisor_tiebreaker_prompt: Optional[str] = None
     advisor_presets: Optional[List[Dict[str, Any]]] = None
     council_presets: Optional[List[Dict[str, Any]]] = None
+    local_cli_config: Optional[Dict[str, Dict[str, Any]]] = None
+    active_project_id: Optional[str] = None
 
 
 
@@ -2080,6 +2137,10 @@ async def update_app_settings(request: UpdateSettingsRequest):
     if request.council_presets is not None:
         from .settings import _normalize_council_presets
         updates["council_presets"] = _normalize_council_presets(request.council_presets)
+    if request.local_cli_config is not None:
+        updates["local_cli_config"] = request.local_cli_config
+    if "active_project_id" in request.model_fields_set:
+        updates["active_project_id"] = request.active_project_id or None
 
     # Route API keys into credential store (do not re-inline into settings.json).
     updates = apply_settings_secret_updates(updates)
@@ -2635,6 +2696,208 @@ async def test_openrouter_api(request: TestOpenRouterRequest):
         return {"success": False, "message": "Request timed out"}
     except Exception as e:
         return {"success": False, "message": str(e)}
+
+
+# ---------- Local Subscription CLI Providers ----------
+
+
+class LocalCliConfigRequest(BaseModel):
+    """Update configuration for a single local CLI provider."""
+    enabled: Optional[bool] = None
+    binary_path: Optional[str] = None
+    read_only: Optional[bool] = None
+    ephemeral_sessions: Optional[bool] = None
+    custom_models: Optional[List[str]] = None
+
+
+class LocalCliTestRequest(BaseModel):
+    """Run a live or quick check against a local CLI provider."""
+    model: Optional[str] = "default"
+    project_id: Optional[str] = None
+    live: bool = True
+
+
+@app.get("/api/local-cli/status")
+async def get_local_cli_status():
+    """Doctor status for all supported local subscription CLIs."""
+    from .providers.local_cli import get_all_local_cli_status
+
+    providers = await get_all_local_cli_status()
+    return {"providers": providers}
+
+
+@app.put("/api/local-cli/{provider_id}/config")
+async def update_local_cli_config(provider_id: str, body: LocalCliConfigRequest):
+    """Save binary path, safety flags, custom models, and enabled toggle for a local CLI."""
+    from .providers.local_cli import LOCAL_CLI_SPECS, check_cli_health
+
+    if provider_id not in LOCAL_CLI_SPECS:
+        raise HTTPException(status_code=404, detail=f"Unknown local CLI provider: {provider_id}")
+
+    settings = get_settings()
+    all_cfg = dict(settings.local_cli_config or {})
+    current = dict(all_cfg.get(provider_id) or {})
+
+    if body.binary_path is not None:
+        current["binary_path"] = body.binary_path.strip()
+    if body.read_only is not None:
+        current["read_only"] = bool(body.read_only)
+    if body.ephemeral_sessions is not None:
+        current["ephemeral_sessions"] = bool(body.ephemeral_sessions)
+    if body.custom_models is not None:
+        cleaned = [m.strip() for m in body.custom_models if isinstance(m, str) and m.strip()]
+        current["custom_models"] = cleaned[:50]
+
+    all_cfg[provider_id] = current
+    updates: Dict[str, Any] = {"local_cli_config": all_cfg}
+
+    if body.enabled is not None:
+        enabled = dict(settings.enabled_providers or {})
+        enabled[provider_id] = bool(body.enabled)
+        updates["enabled_providers"] = enabled
+
+    update_settings(**updates)
+    return {
+        "provider": await check_cli_health(provider_id),
+        "settings": build_settings_response(),
+    }
+
+
+@app.post("/api/local-cli/{provider_id}/test")
+async def test_local_cli(provider_id: str, body: LocalCliTestRequest):
+    """Run a version check or live prompt test through a local CLI."""
+    from .providers.local_cli import LOCAL_CLI_SPECS, LocalCliProvider
+
+    if provider_id not in LOCAL_CLI_SPECS:
+        raise HTTPException(status_code=404, detail=f"Unknown local CLI provider: {provider_id}")
+
+    provider = LocalCliProvider(provider_id)
+    if not body.live:
+        return await provider.validate_key()
+    return await provider.live_test(
+        model=body.model or "default",
+        project_id=body.project_id,
+    )
+
+
+# ---------- Local Projects / Workspace Switcher ----------
+
+
+class ProjectCreateRequest(BaseModel):
+    name: str
+    path: str
+    description: str = ""
+    instructions: str = ""
+    read_only: bool = True
+
+
+class ProjectUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    path: Optional[str] = None
+    description: Optional[str] = None
+    instructions: Optional[str] = None
+    read_only: Optional[bool] = None
+
+
+class ActiveProjectRequest(BaseModel):
+    project_id: Optional[str] = None
+
+
+@app.get("/api/projects")
+async def list_local_projects():
+    """List saved local projects along with the currently active project ID."""
+    from . import projects as projects_store
+
+    settings = get_settings()
+    items = projects_store.list_projects()
+    active_id = getattr(settings, "active_project_id", None)
+    if active_id and not any(p["id"] == active_id for p in items):
+        active_id = None
+    return {
+        "projects": items,
+        "active_project_id": active_id,
+    }
+
+
+@app.get("/api/projects/browse", dependencies=[Depends(_require_admin)])
+async def browse_local_directories(path: Optional[str] = None):
+    """Browse local directories for the project folder picker (loopback/admin only)."""
+    from . import projects as projects_store
+
+    return projects_store.browse_directories(path)
+
+
+@app.post("/api/projects/active")
+async def set_active_project(body: ActiveProjectRequest):
+    """Switch the global active project (pass null for General / No Project)."""
+    from . import projects as projects_store
+
+    project_id = body.project_id or None
+    project = None
+    if project_id:
+        project = projects_store.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        projects_store.touch_project(project_id)
+
+    update_settings(active_project_id=project_id)
+    return {
+        "active_project_id": project_id,
+        "project": project,
+    }
+
+
+@app.post("/api/projects")
+async def create_local_project(body: ProjectCreateRequest):
+    """Register a new local project directory."""
+    from . import projects as projects_store
+
+    try:
+        project = projects_store.create_project(
+            name=body.name,
+            path=body.path,
+            description=body.description,
+            instructions=body.instructions,
+            read_only=body.read_only,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"project": project}
+
+
+@app.put("/api/projects/{project_id}")
+async def update_local_project(project_id: str, body: ProjectUpdateRequest):
+    """Update a registered local project."""
+    from . import projects as projects_store
+
+    try:
+        project = projects_store.update_project(
+            project_id,
+            name=body.name,
+            path=body.path,
+            description=body.description,
+            instructions=body.instructions,
+            read_only=body.read_only,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"project": project}
+
+
+@app.delete("/api/projects/{project_id}")
+async def delete_local_project(project_id: str):
+    """Remove a project from the registry (never touches files on disk)."""
+    from . import projects as projects_store
+
+    deleted = projects_store.delete_project(project_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Project not found")
+    settings = get_settings()
+    if getattr(settings, "active_project_id", None) == project_id:
+        update_settings(active_project_id=None)
+    return {"status": "deleted"}
 
 
 # ---------- MCP server (mounted on same port as REST API) ----------

@@ -152,6 +152,9 @@ function App() {
   const [fontSize, setFontSize] = useState('default');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [appMode, setAppMode] = useState(null); // null shows landing page
+  const [projects, setProjects] = useState([]);
+  const [activeProjectId, setActiveProjectId] = useState(null);
+  const [filterByProject, setFilterByProject] = useState(false);
   const abortControllerRef = useRef(null);
   const advisorAbortControllerRef = useRef(null);
   const progressPollRef = useRef(null);
@@ -159,6 +162,52 @@ function App() {
   const isInitialMount = useRef(true);
   const conversationVersionRef = useRef(0);
   const skipLoadForIdRef = useRef(null);
+
+  const loadProjects = useCallback(async () => {
+    try {
+      const data = await api.listProjects();
+      setProjects(data.projects || []);
+      setActiveProjectId(data.active_project_id || null);
+    } catch (err) {
+      console.error('Failed to load projects:', err);
+    }
+  }, []);
+
+  const handleSelectProject = useCallback(async (projectId) => {
+    try {
+      const res = await api.setActiveProject(projectId || null);
+      setActiveProjectId(res.active_project_id || null);
+      if (currentConversation && currentConversation.id === 'draft') {
+        setCurrentConversation((prev) => prev ? ({
+          ...prev,
+          project_id: res.active_project_id || null,
+          project_name: res.project?.name || null,
+        }) : prev);
+      }
+      await loadProjects();
+    } catch (err) {
+      console.error('Failed to switch project:', err);
+    }
+  }, [currentConversation, loadProjects]);
+
+  const handleChangeConversationProject = useCallback(async (projectId) => {
+    const nextId = projectId || null;
+    if (!currentConversation || currentConversation.id === 'draft') {
+      await handleSelectProject(nextId);
+      return;
+    }
+    try {
+      const updated = await api.setConversationProject(currentConversation.id, nextId);
+      setCurrentConversation(updated);
+      setConversations((prev) => prev.map((c) => (
+        c.id === updated.id
+          ? { ...c, project_id: updated.project_id || null, project_name: updated.project_name || null }
+          : c
+      )));
+    } catch (err) {
+      console.error('Failed to change conversation project:', err);
+    }
+  }, [currentConversation, handleSelectProject]);
 
   const computeCouncilConfigured = useCallback((models) => {
     const members = (models || []).filter((m) => m && m.trim());
@@ -195,6 +244,7 @@ function App() {
   // Check initial configuration on mount
   useEffect(() => {
     checkInitialSetup();
+    loadProjects();
   }, []);
 
   const checkInitialSetup = async () => {
@@ -1647,6 +1697,16 @@ function App() {
         onClose={() => setSidebarOpen(false)}
         onGoHome={() => resetAppState(null)}
         dateFormat={dateFormat}
+        projects={projects}
+        activeProjectId={activeProjectId}
+        onSelectProject={handleSelectProject}
+        onManageProjects={() => {
+          setSettingsInitialSection('projects');
+          setShowSettings(true);
+          setSidebarOpen(false);
+        }}
+        filterByProject={filterByProject}
+        onToggleFilterByProject={setFilterByProject}
       />
 
       <div className="main-area">
@@ -1683,6 +1743,9 @@ function App() {
                 debateRounds={debateRounds}
                 autoConverge={autoConverge}
                 convergenceThreshold={convergenceThreshold}
+                projects={projects}
+                activeProjectId={activeProjectId}
+                onChangeConversationProject={handleChangeConversationProject}
               />
             )}
           </Suspense>
@@ -1698,6 +1761,10 @@ function App() {
               onRefreshOllama={testOllamaConnection}
               initialSection={settingsInitialSection}
               onFontSizeChange={setFontSize}
+              onProjectsChanged={(nextProjects, nextActiveId) => {
+                setProjects(nextProjects || []);
+                setActiveProjectId(nextActiveId || null);
+              }}
             />
           </Suspense>
         </AppErrorBoundary>

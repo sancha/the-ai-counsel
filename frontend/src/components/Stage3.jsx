@@ -19,9 +19,10 @@ function deAnonymizeText(text, labelToModel) {
     return result;
 }
 
-export default function Stage3({ finalResponse, labelToModel, startTime, endTime }) {
+export default function Stage3({ finalResponse, labelToModel, startTime, endTime, userQuestion = '', projectName = '' }) {
     const { t } = useI18n();
     const [isCopied, setIsCopied] = useState(false);
+    const [handoffCopied, setHandoffCopied] = useState(false);
 
     if (!finalResponse) {
         return null;
@@ -53,6 +54,23 @@ export default function Stage3({ finalResponse, labelToModel, startTime, endTime
         ? deAnonymizeText(displayContent, labelToModel)
         : displayContent;
 
+    const handleCopyHandoff = async () => {
+        const parts = [];
+        if (projectName) {
+            parts.push(`**Project:** ${projectName}`);
+        }
+        if (userQuestion) {
+            parts.push(`## Original Question\n${userQuestion}`);
+        }
+        parts.push(`## AI Counsel Verdict (${shortName})\n${deAnonymizedContent}`);
+        parts.push('---\nContinue from the council consensus above. Let me know if anything needs clarification before proceeding.');
+        const copied = await copyToClipboard(parts.join('\n\n'));
+        if (copied) {
+            setHandoffCopied(true);
+            setTimeout(() => setHandoffCopied(false), 2500);
+        }
+    };
+
     return (
         <div className="stage-container stage-3">
             <div className="stage-header">
@@ -77,23 +95,42 @@ export default function Stage3({ finalResponse, labelToModel, startTime, endTime
                         </div>
                     </div>
 
-                    <button
-                        className={`copy-button ${isCopied ? 'copied' : ''}`}
-                        onClick={handleCopy}
-                        title={t('Copy to clipboard')}
-                    >
-                        {isCopied ? (
-                            <>
-                                <span className="icon">✓</span>
-                                <span className="label">{t('Copied')}</span>
-                            </>
-                        ) : (
-                            <>
-                                <span className="icon">📋</span>
-                                <span className="label">{t('Copy')}</span>
-                            </>
-                        )}
-                    </button>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                        <button
+                            className={`copy-button ${handoffCopied ? 'copied' : ''}`}
+                            onClick={handleCopyHandoff}
+                            title={t('Copy a clean Markdown handoff prompt to continue in Claude, ChatGPT, Gemini, or CLI')}
+                        >
+                            {handoffCopied ? (
+                                <>
+                                    <span className="icon">✓</span>
+                                    <span className="label">{t('Handoff Copied')}</span>
+                                </>
+                            ) : (
+                                <>
+                                    <span className="icon">↗</span>
+                                    <span className="label">{t('Copy Handoff')}</span>
+                                </>
+                            )}
+                        </button>
+                        <button
+                            className={`copy-button ${isCopied ? 'copied' : ''}`}
+                            onClick={handleCopy}
+                            title={t('Copy to clipboard')}
+                        >
+                            {isCopied ? (
+                                <>
+                                    <span className="icon">✓</span>
+                                    <span className="label">{t('Copied')}</span>
+                                </>
+                            ) : (
+                                <>
+                                    <span className="icon">📋</span>
+                                    <span className="label">{t('Copy')}</span>
+                                </>
+                            )}
+                        </button>
+                    </div>
                 </div>
                 <div className="final-text markdown-content">
                     <ThinkBlockRenderer

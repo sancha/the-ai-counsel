@@ -5,6 +5,20 @@ export const getModelVisuals = (modelId) => {
 
   const id = modelId.toLowerCase();
 
+  // Local Subscription CLIs
+  if (id.startsWith('cli-claude:')) {
+    return { name: 'Claude CLI', color: '#d97757', short: 'Claude CLI', icon: '🧠' };
+  }
+  if (id.startsWith('cli-codex:')) {
+    return { name: 'Codex CLI', color: '#10a37f', short: 'Codex CLI', icon: '🤖' };
+  }
+  if (id.startsWith('cli-agy:')) {
+    return { name: 'Antigravity CLI', color: '#4285f4', short: 'AGY CLI', icon: '✨' };
+  }
+  if (id.startsWith('cli-gemini:')) {
+    return { name: 'Gemini CLI', color: '#34a853', short: 'Gemini CLI', icon: '💎' };
+  }
+
   // Ollama - CHECK FIRST because "ollama" contains "llama" substring
   if (id.startsWith('ollama:')) {
     return { name: 'Ollama', color: '#f1f5f9', short: 'Local', icon: '🦙' };

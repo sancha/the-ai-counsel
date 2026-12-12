@@ -7,9 +7,11 @@ import SearchSettings from './settings/SearchSettings';
 import PromptSettings from './settings/PromptSettings';
 import DebateSettings from './settings/DebateSettings';
 import GeneralSettings, { RESPONSE_LANGUAGE_DEFAULT } from './settings/GeneralSettings';
+import ProjectSettings from './settings/ProjectSettings';
 import { RESPONSE_LANGUAGES_FALLBACK } from '../constants/responseLanguages';
 import { normalizeFontSize } from '../utils/fontSize';
 import { countStoredCredentials, filterOAuthModels, OAUTH_PROVIDERS } from '../constants/oauthProviders';
+import { filterLocalCliModels } from '../constants/localCliProviders';
 import { useI18n } from '../i18n';
 import './Settings.css';
 
@@ -53,6 +55,10 @@ const normalizeEnabledProviders = (enabledProviders, data, ollamaConnected) => (
   'xai-oauth': !!enabledProviders?.['xai-oauth'] && !!data?.xai_oauth_connected,
   'openai-oauth': !!enabledProviders?.['openai-oauth'] && !!data?.openai_oauth_connected,
   'github-copilot': !!enabledProviders?.['github-copilot'] && !!data?.github_copilot_connected,
+  'cli-claude': !!enabledProviders?.['cli-claude'],
+  'cli-codex': !!enabledProviders?.['cli-codex'],
+  'cli-agy': !!enabledProviders?.['cli-agy'],
+  'cli-gemini': !!enabledProviders?.['cli-gemini'],
 });
 
 const normalizeDirectProviderToggles = (toggles, data) => ({
@@ -66,7 +72,7 @@ const normalizeDirectProviderToggles = (toggles, data) => ({
   'opencode-go': !!toggles?.['opencode-go'] && !!data?.opencode_api_key_set,
 });
 
-export default function Settings({ onClose, ollamaStatus, onRefreshOllama, initialSection = 'llm_keys', onFontSizeChange }) {
+export default function Settings({ onClose, ollamaStatus, onRefreshOllama, initialSection = 'llm_keys', onFontSizeChange, onProjectsChanged }) {
   const { t, language, setLanguage } = useI18n();
   const [activeSection, setActiveSection] = useState(initialSection);
 
@@ -166,6 +172,10 @@ export default function Settings({ onClose, ollamaStatus, onRefreshOllama, initi
     'xai-oauth': false,
     'openai-oauth': false,
     'github-copilot': false,
+    'cli-claude': false,
+    'cli-codex': false,
+    'cli-agy': false,
+    'cli-gemini': false,
   });
 
   // Individual direct provider toggles
@@ -1731,6 +1741,10 @@ export default function Settings({ onClose, ollamaStatus, onRefreshOllama, initi
         ...settings,
         enabled_providers: enabledProviders,
       }));
+      models.push(...filterLocalCliModels(directAvailableModels, {
+        ...settings,
+        enabled_providers: enabledProviders,
+      }));
     }
 
     // Deduplicate by model ID
@@ -1806,10 +1820,16 @@ export default function Settings({ onClose, ollamaStatus, onRefreshOllama, initi
               {t('General')}
             </button>
             <button
+              className={`sidebar-nav-item ${activeSection === 'projects' ? 'active' : ''}`}
+              onClick={() => setActiveSection('projects')}
+            >
+              {t('Projects & Workspaces')}
+            </button>
+            <button
               className={`sidebar-nav-item ${activeSection === 'llm_keys' ? 'active' : ''}`}
               onClick={() => setActiveSection('llm_keys')}
             >
-              {t('LLM API Keys')}
+              {t('LLM API Keys & CLIs')}
             </button>
             <button
               className={`sidebar-nav-item ${activeSection === 'council' ? 'active' : ''}`}
@@ -1874,6 +1894,10 @@ export default function Settings({ onClose, ollamaStatus, onRefreshOllama, initi
                 onImportRelayAi={handleImportRelayAi}
                 onDismissRelayBanner={handleDismissRelayBanner}
               />
+            )}
+
+            {activeSection === 'projects' && (
+              <ProjectSettings onProjectsChanged={onProjectsChanged} />
             )}
 
             {/* API KEYS (LLM API Keys) */}

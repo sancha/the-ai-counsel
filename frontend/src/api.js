@@ -702,4 +702,123 @@ export const api = {
     }
     return response.json();
   },
+
+  // ---------- Local Subscription CLI Providers ----------
+
+  async getLocalCliStatus() {
+    const response = await fetch(`${API_BASE}/api/local-cli/status`);
+    if (!response.ok) {
+      throw new Error('Failed to check local CLI status');
+    }
+    return response.json();
+  },
+
+  async updateLocalCliConfig(providerId, config) {
+    const response = await fetch(`${API_BASE}/api/local-cli/${encodeURIComponent(providerId)}/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || 'Failed to update local CLI config');
+    }
+    return response.json();
+  },
+
+  async testLocalCli(providerId, options = { live: true }) {
+    const response = await fetch(`${API_BASE}/api/local-cli/${encodeURIComponent(providerId)}/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || 'Failed to test local CLI');
+    }
+    return response.json();
+  },
+
+  // ---------- Local Projects / Workspace Switcher ----------
+
+  async listProjects() {
+    const response = await fetch(`${API_BASE}/api/projects`);
+    if (!response.ok) {
+      throw new Error('Failed to list projects');
+    }
+    return response.json();
+  },
+
+  async createProject(payload) {
+    const response = await fetch(`${API_BASE}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || 'Failed to create project');
+    }
+    return response.json();
+  },
+
+  async updateProject(projectId, payload) {
+    const response = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(projectId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || 'Failed to update project');
+    }
+    return response.json();
+  },
+
+  async deleteProject(projectId) {
+    const response = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(projectId)}`, {
+      method: 'DELETE',
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || 'Failed to delete project');
+    }
+    return response.json();
+  },
+
+  async setActiveProject(projectId) {
+    const response = await fetch(`${API_BASE}/api/projects/active`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_id: projectId || null }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || 'Failed to switch active project');
+    }
+    return response.json();
+  },
+
+  async browseDirectories(path = null) {
+    const qs = path ? `?path=${encodeURIComponent(path)}` : '';
+    const response = await fetch(`${API_BASE}/api/projects/browse${qs}`);
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || 'Failed to browse directories');
+    }
+    return response.json();
+  },
+
+  async setConversationProject(conversationId, projectId) {
+    const response = await fetch(`${API_BASE}/api/conversations/${encodeURIComponent(conversationId)}/project`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_id: projectId || null }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || 'Failed to update conversation project');
+    }
+    return response.json();
+  },
 };

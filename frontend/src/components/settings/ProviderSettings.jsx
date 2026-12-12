@@ -11,6 +11,7 @@ import nvidiaIcon from '../../assets/icons/nvidia.svg';
 import customEndpointIcon from '../../assets/icons/openai-compatible.svg';
 import opencodeIcon from '../../assets/icons/opencode.svg';
 import SubscriptionOAuth from './SubscriptionOAuth';
+import LocalCliSettings from './LocalCliSettings';
 import { useI18n } from '../../i18n';
 
 const PROVIDER_ICONS = {
@@ -367,6 +368,11 @@ export default function ProviderSettings({
                     </div>
                 )}
             </form>
+
+            <LocalCliSettings
+                onSettingsChange={onOAuthSettingsChange}
+                onModelsRefresh={onOAuthModelsRefresh}
+            />
 
             <SubscriptionOAuth
                 settings={settings}

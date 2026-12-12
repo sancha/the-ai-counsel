@@ -259,6 +259,10 @@ def _build_index_entry(
         "mode": mode if mode is not None else infer_conversation_mode(conversation),
         "message_count": len(conversation["messages"]),
     }
+    if conversation.get("project_id"):
+        entry["project_id"] = conversation["project_id"]
+    if conversation.get("project_name"):
+        entry["project_name"] = conversation["project_name"]
     run_summary = derive_run_summary(conversation)
     if run_summary:
         entry["run_summary"] = run_summary
@@ -328,26 +332,37 @@ def _remove_from_index(conversation_id: str):
         _save_index(new_index)
 
 
-def create_conversation(conversation_id: str, mode: str = "council") -> Dict[str, Any]:
+def create_conversation(
+    conversation_id: str,
+    mode: str = "council",
+    project_id: Optional[str] = None,
+    project_name: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Create a new conversation.
 
     Args:
         conversation_id: Unique identifier for the conversation
         mode: Conversation mode — "council" or "advisors"
+        project_id: Optional associated local project ID
+        project_name: Optional display name for the project
 
     Returns:
         New conversation dict
     """
     ensure_data_dir()
 
-    conversation = {
+    conversation: Dict[str, Any] = {
         "id": conversation_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "title": "New Conversation",
         "mode": _normalize_conversation_mode(mode),
         "messages": []
     }
+    if project_id:
+        conversation["project_id"] = project_id
+    if project_name:
+        conversation["project_name"] = project_name
 
     # Save to file
     path = get_conversation_path(conversation_id)
@@ -357,6 +372,26 @@ def create_conversation(conversation_id: str, mode: str = "council") -> Dict[str
     # Update index
     _update_index_entry(conversation, mode=conversation["mode"])
 
+    return conversation
+
+
+def update_conversation_project(
+    conversation_id: str,
+    project_id: Optional[str],
+    project_name: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Assign or clear the project associated with a conversation."""
+    conversation = get_conversation(conversation_id)
+    if conversation is None:
+        return None
+    if project_id:
+        conversation["project_id"] = project_id
+        if project_name:
+            conversation["project_name"] = project_name
+    else:
+        conversation.pop("project_id", None)
+        conversation.pop("project_name", None)
+    save_conversation(conversation)
     return conversation
 
 

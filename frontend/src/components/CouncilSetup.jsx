@@ -3,6 +3,11 @@ import { api } from '../api';
 import CouncilGrid from './CouncilGrid';
 import EditableCouncilGrid, { NEW_MEMBER_INDEX } from './EditableCouncilGrid';
 import { filterOAuthModels, OAUTH_PROVIDERS } from '../constants/oauthProviders';
+import {
+  filterLocalCliModels,
+  hasAnyEnabledLocalCli,
+  isLocalCliModel,
+} from '../constants/localCliProviders';
 import { useI18n } from '../i18n';
 import './CouncilSetup.css';
 
@@ -28,7 +33,12 @@ function filterDirectModels(directModels, settings) {
   const ep = settings.enabled_providers || {};
   const dt = settings.direct_provider_toggles || {};
   return directModels.filter((model) => {
-    if (model.id?.startsWith('xai-oauth:') || model.id?.startsWith('openai-oauth:') || model.id?.startsWith('github-copilot:')) {
+    if (
+      model.id?.startsWith('xai-oauth:')
+      || model.id?.startsWith('openai-oauth:')
+      || model.id?.startsWith('github-copilot:')
+      || isLocalCliModel(model)
+    ) {
       return false;
     }
     if (model.provider === 'Groq') {
@@ -63,6 +73,7 @@ function getConfiguredModelSources(settings) {
     direct: hasDirect && (ep.direct !== false),
     custom: !!settings.custom_endpoint_url && (ep.custom !== false),
     oauth: hasOAuth,
+    localCli: hasAnyEnabledLocalCli(settings),
   };
 }
 
@@ -155,7 +166,7 @@ export default function CouncilSetup({
         const loadSources = getConfiguredModelSources(settings);
         const ollamaUrl = settings.ollama_base_url || 'http://localhost:11434';
 
-        const [orModels, ollamaModels, directModels, customModels, oauthModels] = await Promise.all([
+        const [orModels, ollamaModels, directModels, customModels, oauthModels, localCliModels] = await Promise.all([
           loadSources.openrouter
             ? api.getModels().then((d) => d.models || []).catch(() => [])
             : [],
@@ -180,11 +191,16 @@ export default function CouncilSetup({
               .then((d) => filterOAuthModels(Array.isArray(d) ? d : (d.models || []), settings))
               .catch(() => [])
             : [],
+          loadSources.localCli
+            ? api.getDirectModels()
+              .then((d) => filterLocalCliModels(Array.isArray(d) ? d : (d.models || []), settings))
+              .catch(() => [])
+            : [],
         ]);
 
         if (cancelled) return;
 
-        const combined = [...orModels, ...ollamaModels, ...directModels, ...customModels, ...oauthModels];
+        const combined = [...orModels, ...ollamaModels, ...directModels, ...customModels, ...oauthModels, ...localCliModels];
         const unique = new Map();
         combined.forEach((m) => unique.set(m.id, m));
         setModels(Array.from(unique.values()).sort((a, b) => (a.name || '').localeCompare(b.name || '')));

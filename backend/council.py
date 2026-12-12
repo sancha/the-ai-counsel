@@ -31,6 +31,7 @@ from .providers.opencode import OpenCodeProvider
 from .providers.xai_oauth import XaiOAuthProvider
 from .providers.openai_oauth import OpenAIOauthProvider
 from .providers.github_copilot import GitHubCopilotProvider
+from .providers.local_cli import LocalCliProvider
 
 # Initialize providers
 PROVIDERS = {
@@ -49,6 +50,10 @@ PROVIDERS = {
     "xai-oauth": XaiOAuthProvider(),
     "openai-oauth": OpenAIOauthProvider(),
     "github-copilot": GitHubCopilotProvider(),
+    "cli-claude": LocalCliProvider("cli-claude"),
+    "cli-codex": LocalCliProvider("cli-codex"),
+    "cli-agy": LocalCliProvider("cli-agy"),
+    "cli-gemini": LocalCliProvider("cli-gemini"),
 }
 
 def get_provider_name_for_model(model_id: str) -> str:
@@ -65,6 +70,23 @@ def get_provider_for_model(model_id: str) -> Any:
     return PROVIDERS[get_provider_name_for_model(model_id)]
 
 
+def _resolve_active_project_id(conversation_id: Optional[str]) -> Optional[str]:
+    """Resolve project_id from the conversation first, falling back to global active project."""
+    if conversation_id:
+        try:
+            from . import storage
+
+            conv = storage.get_conversation(conversation_id)
+            if isinstance(conv, dict) and conv.get("project_id"):
+                return conv.get("project_id")
+        except Exception:
+            pass
+    try:
+        return getattr(get_settings(), "active_project_id", None)
+    except Exception:
+        return None
+
+
 async def query_model(
     model: str,
     messages: List[Dict[str, str]],
@@ -72,6 +94,7 @@ async def query_model(
     temperature: float = 0.7,
     *,
     conversation_id: Optional[str] = None,
+    project_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Dispatch query to appropriate provider.
 
@@ -88,6 +111,15 @@ async def query_model(
             timeout,
             temperature,
             session_id=conversation_id,
+        )
+    elif isinstance(provider, LocalCliProvider):
+        effective_project_id = project_id if project_id is not None else _resolve_active_project_id(conversation_id)
+        response = await provider.query(
+            model,
+            messages,
+            timeout,
+            temperature,
+            project_id=effective_project_id,
         )
     else:
         response = await provider.query(model, messages, timeout, temperature)
@@ -288,6 +320,12 @@ async def stage1_collect_responses(
                                 "usage": response.get('usage'),
                                 "cost": response.get('cost'),
                             }
+                            if response.get("cli_session_id"):
+                                result["cli_session_id"] = response["cli_session_id"]
+                            if response.get("cli_resume_command"):
+                                result["cli_resume_command"] = response["cli_resume_command"]
+                            if response.get("project_cwd"):
+                                result["project_cwd"] = response["project_cwd"]
                     
                     if result:
                         yield result

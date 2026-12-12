@@ -53,6 +53,10 @@ DEFAULT_ENABLED_PROVIDERS = {
     "xai-oauth": False,
     "openai-oauth": False,
     "github-copilot": False,
+    "cli-claude": False,
+    "cli-codex": False,
+    "cli-agy": False,
+    "cli-gemini": False,
 }
 
 # Default direct provider toggles (individual)
@@ -208,6 +212,11 @@ class Settings(BaseModel):
     relay_ai_import_dismissed: bool = False
     # Secret IDs ignored even if present in env (Disconnect from Settings).
     disabled_secret_ids: List[str] = Field(default_factory=list)
+
+    # Local subscription CLI settings (claude, codex, agy, gemini)
+    local_cli_config: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    # Active local project / workspace ID for project-scoped CLI runs
+    active_project_id: Optional[str] = None
 
 
 PROMPT_DEFAULTS = {

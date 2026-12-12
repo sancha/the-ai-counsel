@@ -107,6 +107,18 @@ async def _preflight_one(
     Returns (model, error_message, timed_out, rate_limited, http_status_code).
     error_message is None on success.
     """
+    from .council import get_provider_for_model
+    from .providers.local_cli import LocalCliProvider
+
+    try:
+        provider = get_provider_for_model(model)
+    except Exception:
+        provider = None
+
+    if isinstance(provider, LocalCliProvider):
+        err = await provider.preflight_check()
+        return model, err, False, False, 0
+
     messages = [{"role": "user", "content": PREFLIGHT_PROMPT}]
     try:
         result = await query_model(

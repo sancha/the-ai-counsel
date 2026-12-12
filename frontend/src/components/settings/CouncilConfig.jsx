@@ -1,5 +1,6 @@
 import React from 'react';
 import { OAUTH_PROVIDERS } from '../../constants/oauthProviders';
+import { LOCAL_CLI_PROVIDERS } from '../../constants/localCliProviders';
 import { useI18n } from '../../i18n';
 
 const DIRECT_PROVIDERS = [
@@ -66,6 +67,11 @@ export default function CouncilConfig({
             case 'xai-oauth': return !!settings?.xai_oauth_connected;
             case 'openai-oauth': return !!settings?.openai_oauth_connected;
             case 'github-copilot': return !!settings?.github_copilot_connected;
+            case 'cli-claude':
+            case 'cli-codex':
+            case 'cli-agy':
+            case 'cli-gemini':
+                return true;
             default: return false;
         }
     };
@@ -102,6 +108,44 @@ export default function CouncilConfig({
                                 )}
                             </span>
                         </label>
+                    </div>
+
+                    <div className="filter-divider"></div>
+
+                    {/* Local Subscription CLIs (No API Keys) */}
+                    <div
+                        className="filter-group"
+                        style={{
+                            marginBottom: '12px',
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+                            gap: '10px 16px',
+                        }}
+                    >
+                        {LOCAL_CLI_PROVIDERS.map((provider) => (
+                            <label
+                                key={provider.id}
+                                className="toggle-wrapper"
+                                title={t(provider.description)}
+                            >
+                                <div className="toggle-switch">
+                                    <input
+                                        type="checkbox"
+                                        checked={!!enabledProviders[provider.id]}
+                                        onChange={(e) => {
+                                            setEnabledProviders(prev => ({
+                                                ...prev,
+                                                [provider.id]: e.target.checked,
+                                            }));
+                                        }}
+                                    />
+                                    <span className="slider"></span>
+                                </div>
+                                <span className="toggle-text">
+                                    {provider.icon} {provider.label}
+                                </span>
+                            </label>
+                        ))}
                     </div>
 
                     <div className="filter-divider"></div>
