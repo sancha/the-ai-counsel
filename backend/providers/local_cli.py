@@ -135,6 +135,7 @@ def format_messages_for_cli(
     project_instructions: str = "",
     read_only: bool = True,
     deep_research: bool = False,
+    allow_web_access: bool = False,
 ) -> str:
     """Serialize OpenAI-style chat messages into a single clean CLI prompt."""
     system_parts: List[str] = []
@@ -166,7 +167,7 @@ def format_messages_for_cli(
                 "and do NOT run destructive or state-changing shell commands."
             )
         sections.append(workspace_note)
-    elif deep_research and read_only:
+    elif (deep_research or allow_web_access) and read_only:
         sections.append(
             "READ-ONLY RESEARCH MODE: Do NOT create, edit, delete, or modify any local files, "
             "and do NOT run state-changing shell commands."
@@ -178,6 +179,12 @@ def format_messages_for_cli(
             "primary sources (arXiv papers, official technical reports, documentation, benchmarks, "
             "and repositories). Cross-check claims, report concrete numbers and tradeoffs, and "
             "cite full HTTP(S) URLs inline and in a References list."
+        )
+    elif allow_web_access:
+        sections.append(
+            "WEB ACCESS ENABLED: You have web fetch and web search tools available. "
+            "When URLs appear in the question or source reports and you need to inspect or verify "
+            "them, fetch them directly rather than claiming you cannot access URLs."
         )
 
     if project_instructions.strip():
@@ -512,6 +519,7 @@ class LocalCliProvider(LLMProvider):
         read_only: Optional[bool] = None,
         ephemeral: Optional[bool] = None,
         deep_research: bool = False,
+        allow_web_access: bool = False,
     ) -> Dict[str, Any]:
         del temperature  # Local subscription CLIs manage sampling internally
 
@@ -530,6 +538,7 @@ class LocalCliProvider(LLMProvider):
         effective_ephemeral = (
             bool(cfg.get("ephemeral_sessions", False)) if ephemeral is None else bool(ephemeral)
         )
+        effective_web = bool(deep_research or allow_web_access)
 
         # Resolve project context if project_id was passed without an explicit cwd.
         # "__none__" explicitly isolates the run from any active workspace.
@@ -560,6 +569,7 @@ class LocalCliProvider(LLMProvider):
             project_instructions=project_instructions,
             read_only=effective_read_only,
             deep_research=deep_research,
+            allow_web_access=allow_web_access,
         )
 
         tmp_output_path: Optional[str] = None
@@ -572,7 +582,7 @@ class LocalCliProvider(LLMProvider):
                     cmd.extend(["--permission-mode", "plan"])
                 else:
                     cmd.extend(["--permission-mode", "dontAsk"])
-                if deep_research:
+                if effective_web:
                     cmd.extend(["--allowedTools", "WebSearch,WebFetch"])
                 if effective_ephemeral:
                     cmd.append("--no-session-persistence")
@@ -597,7 +607,7 @@ class LocalCliProvider(LLMProvider):
                     "-o",
                     tmp_output_path,
                 ]
-                if deep_research:
+                if effective_web:
                     cmd.extend(["-c", 'web_search="live"'])
                 if use_explicit_model:
                     cmd.extend(["--model", bare_model])
@@ -619,8 +629,26 @@ class LocalCliProvider(LLMProvider):
                     pass
                 content, session_id, usage, parse_err = _parse_codex_output(stdout, last_msg)
 
+            elif self.provider_id == "cli-agy":
+                # Antigravity CLI: headless `-p` soft-denies tools requiring approval
+                # (including web fetch/search) under default request-review unless permitted.
+                cmd = [binary, "-p", prompt, "--output-format", "json"]
+                if effective_web:
+                    cmd.append("--dangerously-skip-permissions")
+                if use_explicit_model:
+                    cmd.extend(["--model", bare_model])
+                rc, stdout, stderr = await _run_subprocess(
+                    cmd,
+                    stdin_text=None,
+                    cwd=cwd,
+                    timeout=timeout,
+                )
+                content, session_id, usage, parse_err = _parse_generic_json_cli_output(
+                    stdout, self.spec["label"]
+                )
+
             else:
-                # cli-agy (Antigravity CLI) and cli-gemini (Gemini CLI)
+                # cli-gemini (Gemini CLI)
                 cmd = [binary, "-p", prompt, "--output-format", "json"]
                 if use_explicit_model:
                     cmd.extend(["--model", bare_model])

@@ -352,7 +352,12 @@ stdin_data = sys.stdin.read()
 if "FINAL RANKING:" in stdin_data and "STAGE 2 - Peer Rankings:" not in stdin_data:
     text = "Response A is stronger.\\n\\nFINAL RANKING:\\n1. Response A\\n2. Response B"
 else:
-    text = f"CLAUDE CWD={os.getcwd()} ARGS={' '.join(sys.argv[1:])} HAS_DR={'DEEP RESEARCH MODE' in stdin_data} HAS_SECRET={'ONLY DISCUSS SECRET REPO' in stdin_data}"
+    text = (
+        f"CLAUDE CWD={os.getcwd()} ARGS={' '.join(sys.argv[1:])} "
+        f"HAS_DR={'DEEP RESEARCH MODE' in stdin_data} "
+        f"HAS_WEB={'WEB ACCESS ENABLED' in stdin_data} "
+        f"HAS_SECRET={'ONLY DISCUSS SECRET REPO' in stdin_data}"
+    )
 print(json.dumps({"result": text, "session_id": "s_dr"}))
 """,
     )
@@ -418,9 +423,74 @@ print(json.dumps({"type": "thread.started", "thread_id": "thr_dr"}))
     assert "HAS_SECRET=False" in codex_s1
     assert str(proj_dir) not in codex_s1
 
-    # Stage 3 synthesis should run without deep_research web-search flags
+    # Stage 3 synthesis should NOT redo full Stage 1 deep research,
+    # but MUST retain web/URL fetch access so the Chairman can verify cited URLs.
     assert "HAS_DR=False" in data["response"]
-    assert "--allowedTools" not in data["response"]
+    assert "HAS_WEB=True" in data["response"]
+    assert "--allowedTools WebSearch,WebFetch" in data["response"]
     assert len(data["rankings"]) == 2
     assert data["aggregate_rankings"]
+
+
+@pytest.mark.asyncio
+async def test_stage3_enables_web_access_for_urls_and_agy_headless_flag(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DATA_DIR", str(tmp_path / "conversations"))
+
+    fake_agy = _make_executable(
+        tmp_path / "fake_agy_web.py",
+        """#!/usr/bin/env python3
+import json, sys
+if "--version" in sys.argv:
+    print("agy 1.0.0-test")
+    sys.exit(0)
+args = sys.argv[1:]
+prompt = args[args.index("-p") + 1] if "-p" in args else ""
+flag_args = [a for a in args if a != prompt]
+if "FINAL RANKING:" in prompt and "STAGE 2 - Peer Rankings:" not in prompt:
+    text = "Response A is solid.\\n\\nFINAL RANKING:\\n1. Response A"
+else:
+    text = (
+        f"AGY ARGS={' '.join(flag_args)} "
+        f"HAS_WEB={'WEB ACCESS ENABLED' in prompt} "
+        f"HAS_ESSAY={'standalone, authoritative essay' in prompt}"
+    )
+print(json.dumps({"response": text, "session_id": "agy_web_1"}))
+""",
+    )
+
+    update_settings(
+        enabled_providers={"cli-agy": True},
+        local_cli_config={"cli-agy": {"binary_path": str(fake_agy), "read_only": True}},
+        stage3_prompt="",
+    )
+
+    client = TestClient(app)
+    resp = client.post(
+        "/api/ask",
+        json={
+            "content": "Analyze https://arxiv.org/abs/2501.00001 and explain the key tradeoffs.",
+            "models": ["cli-agy:default"],
+            "chairman_model": "cli-agy:default",
+            "execution_mode": "full",
+            "deep_research": False,
+            "project_id": "__none__",
+            "timeout": 120,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert "--dangerously-skip-permissions" in data["response"]
+    assert "HAS_WEB=True" in data["response"]
+    assert "HAS_ESSAY=True" in data["response"]
+
+
+def test_stage3_prompt_default_enforces_essay_without_model_attribution():
+    from backend.prompts import STAGE3_PROMPT_DEFAULT
+
+    lowered = STAGE3_PROMPT_DEFAULT.lower()
+    assert "essay" in lowered
+    assert "never refer to which ai model" in lowered
+    assert "contentious points" in lowered
+    assert "competing approaches" in lowered
+
 

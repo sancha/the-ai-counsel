@@ -16,6 +16,12 @@ logger = logging.getLogger(__name__)
 
 THINK_BLOCK_RE = re.compile(r"<think\b[^>]*>[\s\S]*?</think>", re.IGNORECASE)
 UNCLOSED_THINK_RE = re.compile(r"<think\b[^>]*>[\s\S]*$", re.IGNORECASE)
+URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+
+
+def _has_urls(text: Any) -> bool:
+    """Return True when text contains at least one HTTP(S) URL."""
+    return bool(URL_RE.search(str(text or "")))
 
 
 from .providers.openai import OpenAIProvider
@@ -114,6 +120,7 @@ async def query_model(
     conversation_id: Optional[str] = None,
     project_id: Optional[str] = None,
     deep_research: bool = False,
+    allow_web_access: bool = False,
 ) -> Dict[str, Any]:
     """Dispatch query to appropriate provider.
 
@@ -146,6 +153,7 @@ async def query_model(
             temperature,
             project_id=effective_project_id,
             deep_research=deep_research,
+            allow_web_access=allow_web_access,
         )
     else:
         response = await provider.query(model, messages, timeout, temperature)
@@ -234,6 +242,7 @@ async def stage1_collect_responses(
     conversation_id: Optional[str] = None,
     project_id: Optional[str] = None,
     deep_research: bool = False,
+    allow_web_access: bool = False,
     timeout: Optional[float] = None,
 ) -> Any:
     """
@@ -289,6 +298,7 @@ async def stage1_collect_responses(
     yield len(models)
 
     council_temp = settings.council_temperature
+    effective_web_access = bool(allow_web_access or deep_research or _has_urls(user_query))
 
     async def _query_safe(m: str):
         try:
@@ -301,6 +311,7 @@ async def stage1_collect_responses(
                 conversation_id=conversation_id,
                 project_id=project_id,
                 deep_research=deep_research,
+                allow_web_access=effective_web_access,
             )
         except Exception as e:
             return m, {"error": True, "error_message": str(e)}
@@ -383,6 +394,7 @@ async def stage2_collect_rankings(
     *,
     conversation_id: Optional[str] = None,
     project_id: Optional[str] = None,
+    allow_web_access: bool = False,
     timeout: Optional[float] = None,
 ) -> Any: # Returns an async generator
     """
@@ -458,6 +470,7 @@ async def stage2_collect_rankings(
 
     # Use dedicated Stage 2 temperature (lower for consistent ranking output)
     stage2_temp = settings.stage2_temperature
+    effective_web_access = bool(allow_web_access or _has_urls(user_query))
 
     async def _query_safe(m: str):
         try:
@@ -468,6 +481,7 @@ async def stage2_collect_rankings(
                 temperature=stage2_temp,
                 conversation_id=conversation_id,
                 project_id=project_id,
+                allow_web_access=effective_web_access,
             )
         except Exception as e:
             return m, {"error": True, "error_message": str(e)}
@@ -575,6 +589,7 @@ async def stage3_synthesize_final(
     *,
     conversation_id: Optional[str] = None,
     project_id: Optional[str] = None,
+    allow_web_access: bool = False,
     timeout: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
@@ -628,8 +643,18 @@ async def stage3_synthesize_final(
 
     if is_default_prompt:
         messages = [
-            {"role": "system", "content": "You are the Chairman of an LLM Council. Your task is to synthesize the provided model responses into a single, comprehensive answer."},
-            {"role": "user", "content": chairman_prompt}
+            {
+                "role": "system",
+                "content": (
+                    "You are an expert editor and domain analyst synthesizing multiple independent "
+                    "research drafts and critiques into a single, cohesive, standalone essay. Never "
+                    "attribute views to specific AI models, providers, or response labels (unless "
+                    "those models are the subject of the user's question); instead, explicitly "
+                    "surface contentious points, competing approaches, and genuine tradeoffs on "
+                    "their merits."
+                ),
+            },
+            {"role": "user", "content": chairman_prompt},
         ]
     else:
         # If custom prompt, send as single User message to respect user's custom persona/structure
@@ -638,6 +663,11 @@ async def stage3_synthesize_final(
     # Query the chairman model with error handling
     chairman_model = chairman_override if chairman_override else get_chairman_model()
     chairman_temp = settings.chairman_temperature
+    effective_web_access = bool(
+        allow_web_access
+        or _has_urls(user_query)
+        or any(_has_urls(r.get("response")) for r in stage1_results)
+    )
 
     try:
         response = await query_model(
@@ -647,6 +677,7 @@ async def stage3_synthesize_final(
             temperature=chairman_temp,
             conversation_id=conversation_id,
             project_id=project_id,
+            allow_web_access=effective_web_access,
         )
 
         # Check for error in response

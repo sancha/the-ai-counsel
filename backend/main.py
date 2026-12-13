@@ -619,10 +619,12 @@ async def _run_council_pipeline(
     conversation_id: Optional[str] = None,
     project_id: Optional[str] = None,
     deep_research: bool = False,
+    allow_web_access: bool = False,
     timeout: Optional[float] = None,
 ) -> PipelineResult:
     """Shared orchestration for stage1 → stage2 → stage3 (non-streaming)."""
     result = PipelineResult()
+    effective_web_access = bool(allow_web_access or deep_research or search_context)
 
     if preflight:
         body = SendMessageRequest(
@@ -647,6 +649,7 @@ async def _run_council_pipeline(
         conversation_id=conversation_id,
         project_id=project_id,
         deep_research=deep_research,
+        allow_web_access=effective_web_access,
         timeout=timeout,
     ):
         if isinstance(item, int):
@@ -668,6 +671,7 @@ async def _run_council_pipeline(
             request=request,
             conversation_id=conversation_id,
             project_id=project_id,
+            allow_web_access=effective_web_access,
             timeout=synthesis_timeout,
         ):
             if isinstance(item, dict) and not item.get('model'):
@@ -682,6 +686,7 @@ async def _run_council_pipeline(
             chairman_override=chairman_override,
             conversation_id=conversation_id,
             project_id=project_id,
+            allow_web_access=effective_web_access,
             timeout=synthesis_timeout,
         )
 
@@ -952,6 +957,9 @@ async def send_message_stream(conversation_id: str, body: SendMessageRequest, re
             await asyncio.sleep(0.05)
 
             total_models = 0
+            allow_web_access = bool(
+                body.search_provider or body.web_search or body.deep_research or search_context
+            )
 
             async for item in stage1_collect_responses(
                 effective_content,
@@ -960,6 +968,9 @@ async def send_message_stream(conversation_id: str, body: SendMessageRequest, re
                 models_override=body.council_models,
                 history=history,
                 conversation_id=conversation_id,
+                project_id=body.project_id,
+                deep_research=body.deep_research,
+                allow_web_access=allow_web_access,
             ):
                 if isinstance(item, int):
                     total_models = item
@@ -995,6 +1006,8 @@ async def send_message_stream(conversation_id: str, body: SendMessageRequest, re
                     search_context,
                     request,
                     conversation_id=conversation_id,
+                    project_id=body.project_id,
+                    allow_web_access=allow_web_access,
                 ):
                     # First item is the label mapping
                     if isinstance(item, dict) and not item.get('model'):
@@ -1033,6 +1046,8 @@ async def send_message_stream(conversation_id: str, body: SendMessageRequest, re
                     search_context,
                     chairman_override=body.chairman_model,
                     conversation_id=conversation_id,
+                    project_id=body.project_id,
+                    allow_web_access=allow_web_access,
                 )
                 _active_runs[conversation_id]["stage3_response"] = stage3_result
                 yield f"data: {json.dumps({'type': 'stage3_complete', 'data': stage3_result})}\n\n"
@@ -1624,6 +1639,9 @@ async def send_message_sync(conversation_id: str, body: SendMessageRequest):
         history=history,
         preflight=False,
         conversation_id=conversation_id,
+        project_id=body.project_id,
+        deep_research=body.deep_research,
+        allow_web_access=bool(body.search_provider or body.web_search or body.deep_research or search_context),
     )
 
     metadata = {"execution_mode": body.execution_mode, "cost_report": result.cost_report}
@@ -1705,6 +1723,7 @@ async def ask_oneshot(body: AskRequest):
         conversation_id=conversation_id,
         project_id=body.project_id,
         deep_research=body.deep_research,
+        allow_web_access=bool(body.web_search or body.deep_research or search_context),
         timeout=effective_timeout,
     )
 

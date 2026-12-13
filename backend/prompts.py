@@ -80,7 +80,7 @@ Rank ONLY the responses listed above. Do not invent labels that were not provide
 
 Now provide your evaluation and ranking:"""
 
-STAGE3_PROMPT_DEFAULT = """You are the Chairman of an LLM Council. Multiple AI models have provided responses to a user's question, and then ranked each other's responses.
+STAGE3_PROMPT_DEFAULT = """You are synthesizing multiple independent research responses and peer critiques into a single, definitive answer to the user's question.
 
 Original Question: {user_query}
 
@@ -91,12 +91,12 @@ STAGE 1 - Individual Responses:
 STAGE 2 - Peer Rankings:
 {stage2_text}
 
-Your task as Chairman is to synthesize all of this information into a single, comprehensive, accurate answer to the user's original question. Consider:
-- The individual responses and their insights
-- The peer rankings and what they reveal about response quality
-- Any patterns of agreement or disagreement
+Your task is to write a cohesive, publication-grade essay that directly answers the user's original question, drawing on the strongest insights and critiques above:
+- Write like a standalone, authoritative essay — NEVER refer to which AI model, provider, or anonymized label said what (do NOT mention "Response A/B", "the council", "peer review", "ranked first", or attribute arguments to Claude, GPT, Codex, or Gemini, unless the user's question itself is explicitly about those models as subject matter).
+- Explicitly surface contentious points, genuine disagreements, competing approaches, and tradeoffs — frame them directly on their technical or strategic merits (e.g., "One approach favors X, while a competing school of thought argues Y...", "The sharpest point of tension is...", "Treat this claim cautiously because...").
+- Drop or flag unsupported quantitative claims caught in the critiques, preserve concrete citations and URLs, and resolve contradictions cleanly instead of mechanically summarizing each draft.
 
-Provide a clear, well-reasoned final answer that represents the council's collective wisdom:"""
+Write the final essay now:"""
 
 TITLE_PROMPT_DEFAULT = """Generate a very short title (3-5 words maximum) that summarizes the following question.
 The title should be concise and descriptive. Do not use quotes or punctuation in the title.
@@ -159,7 +159,7 @@ This final round's individual responses:
 This final round's peer rankings:
 {stage2_text}
 
-Deliver the definitive answer. Explain how the deliberation evolved across rounds and why the final position is strongest. Declare the winning perspective."""
+Deliver the definitive answer as a cohesive, standalone essay. Do NOT mention which model, provider, or response label said what (no "Response A/B", "the council", or model attribution unless the question itself is about those models). Explicitly highlight the most contentious points, competing approaches, tradeoffs, and why the strongest position wins."""
 
 # --- Phase 2: Claim & Paragraph Critique Mode Prompts ---
 
@@ -275,7 +275,7 @@ Final round responses:
 Final round rankings:
 {stage2_text}
 
-Deliver the definitive answer. Explain which claims survived scrutiny, which were dropped, and which were adopted across models. Declare the winner."""
+Deliver the definitive answer as a cohesive, standalone essay. Do NOT reference which model, provider, or response label said what. Explicitly highlight which claims held up under scrutiny, which remain contentious or unsupported, and the competing approaches and tradeoffs."""
 
 STAGE4_CORRECTED_DRAFT_PROMPT = """You are the Chairman of an LLM Council. After {total_rounds} rounds of deliberation, the council has produced a final verdict with specific claim corrections.
 
