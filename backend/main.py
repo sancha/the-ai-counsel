@@ -423,6 +423,7 @@ class SendMessageRequest(BaseModel):
     debate_rounds: Optional[int] = None
     documents: Optional[List[Dict[str, Any]]] = None
     project_id: Optional[str] = None
+    deep_research: bool = False
 
 
 class AskRequest(BaseModel):
@@ -432,6 +433,9 @@ class AskRequest(BaseModel):
     web_search: bool = False
     execution_mode: ExecutionMode = "chat_only"
     documents: Optional[List[Dict[str, Any]]] = None
+    project_id: Optional[str] = None
+    deep_research: bool = False
+    timeout: Optional[float] = None
 
 
 class DocumentExtractJsonRequest(BaseModel):
@@ -613,6 +617,9 @@ async def _run_council_pipeline(
     history: Optional[List[Dict[str, str]]] = None,
     preflight: bool = True,
     conversation_id: Optional[str] = None,
+    project_id: Optional[str] = None,
+    deep_research: bool = False,
+    timeout: Optional[float] = None,
 ) -> PipelineResult:
     """Shared orchestration for stage1 → stage2 → stage3 (non-streaming)."""
     result = PipelineResult()
@@ -638,6 +645,9 @@ async def _run_council_pipeline(
         models_override=models_override,
         history=history,
         conversation_id=conversation_id,
+        project_id=project_id,
+        deep_research=deep_research,
+        timeout=timeout,
     ):
         if isinstance(item, int):
             continue
@@ -647,6 +657,9 @@ async def _run_council_pipeline(
         errors = [r.get('error_message', 'Unknown error') for r in result.stage1 if r.get('error')]
         raise HTTPException(status_code=502, detail=f"All models failed: {'; '.join(errors)}")
 
+    # When deep_research is enabled, Stage 2/3 evaluate long dossiers; give them generous timeouts too.
+    synthesis_timeout = timeout if timeout is not None else (300.0 if deep_research else None)
+
     if execution_mode in ("chat_ranking", "full"):
         async for item in stage2_collect_rankings(
             content,
@@ -654,6 +667,8 @@ async def _run_council_pipeline(
             search_context,
             request=request,
             conversation_id=conversation_id,
+            project_id=project_id,
+            timeout=synthesis_timeout,
         ):
             if isinstance(item, dict) and not item.get('model'):
                 result.label_to_model = item
@@ -666,6 +681,8 @@ async def _run_council_pipeline(
             content, result.stage1, result.stage2, search_context,
             chairman_override=chairman_override,
             conversation_id=conversation_id,
+            project_id=project_id,
+            timeout=synthesis_timeout,
         )
 
     result.cost_report = build_council_cost_report(result.stage1, result.stage2, result.stage3)
@@ -1675,14 +1692,36 @@ async def ask_oneshot(body: AskRequest):
     except DocumentError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    effective_timeout: Optional[float] = None
+    if body.timeout is not None:
+        if body.timeout <= 0:
+            raise HTTPException(status_code=400, detail="timeout must be positive")
+        effective_timeout = min(max(float(body.timeout), 10.0), 3600.0)
+
     result = await _run_council_pipeline(
         effective_content, body.execution_mode, search_context,
         models_override=models, chairman_override=body.chairman_model,
         preflight=False,
         conversation_id=conversation_id,
+        project_id=body.project_id,
+        deep_research=body.deep_research,
+        timeout=effective_timeout,
     )
 
-    conversation = storage.create_conversation(conversation_id)
+    conv_project_id = None
+    conv_project_name = None
+    if body.project_id and body.project_id != "__none__":
+        from . import projects as projects_store
+        proj = projects_store.get_project(body.project_id)
+        if proj:
+            conv_project_id = proj["id"]
+            conv_project_name = proj["name"]
+
+    conversation = storage.create_conversation(
+        conversation_id,
+        project_id=conv_project_id,
+        project_name=conv_project_name,
+    )
     conversation["title"] = storage.derive_conversation_title(body.content)
     storage.add_user_message(
         conversation_id,
@@ -1695,6 +1734,8 @@ async def ask_oneshot(body: AskRequest):
         "execution_mode": body.execution_mode,
         "cost_report": result.cost_report,
     }
+    if body.deep_research:
+        metadata["deep_research"] = True
     if body.execution_mode in ("chat_ranking", "full"):
         metadata["label_to_model"] = result.label_to_model
         metadata["aggregate_rankings"] = result.aggregate_rankings
@@ -1713,6 +1754,12 @@ async def ask_oneshot(body: AskRequest):
         conversation=conversation,
     )
 
+    extra_search: Dict[str, Any] = {}
+    if search_context:
+        extra_search["search_context"] = search_context
+    if search_query:
+        extra_search["search_query"] = search_query
+
     if body.execution_mode == "chat_only" and len(result.stage1) == 1:
         r = result.stage1[0]
         return {
@@ -1723,6 +1770,7 @@ async def ask_oneshot(body: AskRequest):
             "usage": r.get("usage"),
             "cost": r.get("cost"),
             "cost_report": result.cost_report,
+            **extra_search,
         }
 
     if body.execution_mode == "chat_only":
@@ -1730,6 +1778,7 @@ async def ask_oneshot(body: AskRequest):
             "conversation_id": conversation_id,
             "responses": result.stage1,
             "cost_report": result.cost_report,
+            **extra_search,
         }
 
     if body.execution_mode == "chat_ranking":
@@ -1740,6 +1789,7 @@ async def ask_oneshot(body: AskRequest):
             "aggregate_rankings": result.aggregate_rankings,
             "label_to_model": result.label_to_model,
             "cost_report": result.cost_report,
+            **extra_search,
         }
 
     return {
@@ -1751,6 +1801,7 @@ async def ask_oneshot(body: AskRequest):
         "aggregate_rankings": result.aggregate_rankings,
         "label_to_model": result.label_to_model,
         "cost_report": result.cost_report,
+        **extra_search,
     }
 
 

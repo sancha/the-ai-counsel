@@ -80,3 +80,24 @@ Because the CLIs and your project folders live on your personal machine, the cle
    - Install it once as a background service (`sudo cloudflared service install <TOKEN>`), **or**
    - Put `CLOUDFLARE_TUNNEL_TOKEN=<TOKEN>` in your local `.env` (gitignored) and `./scripts/start-tunnel-host.sh` will start both the app and `cloudflared` together.
 4. Protect the hostname with **Cloudflare Zero Trust → Access → Applications** (free up to 50 users) so only your own email can reach it.
+
+---
+
+## 7. Headless Deep Research via `/api/ask` (e.g., `podcast-feed`)
+
+External automation running on the same machine (such as `podcast-feed --counsel`) can call `POST http://127.0.0.1:8001/api/ask` with:
+
+```json
+{
+  "content": "Compare sub-4-bit KV cache quantization schemes for long-context decoding",
+  "execution_mode": "full",
+  "web_search": true,
+  "deep_research": true,
+  "project_id": "__none__",
+  "timeout": 600
+}
+```
+
+- `deep_research: true` enables native per-CLI web research in Stage 1 (`--allowedTools WebSearch,WebFetch` on Claude CLI while staying in read-only `plan` mode, `-c web_search="live"` on Codex CLI in `read-only` sandbox, and deep-research search instructions for Antigravity/Gemini CLI) with an extended minimum timeout (`600s`, configurable via `LLM_COUNCIL_DEEP_RESEARCH_TIMEOUT`).
+- `project_id: "__none__"` isolates the call from whatever repository is currently selected as the active project in the web UI.
+

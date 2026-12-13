@@ -327,3 +327,100 @@ print(json.dumps({"type": "thread.started", "thread_id": "thr_test"}))
     list_after = client.get("/api/projects").json()
     assert list_after["active_project_id"] is None
     assert list_after["projects"] == []
+
+
+@pytest.mark.asyncio
+async def test_local_cli_deep_research_enables_web_search_and_isolates_project(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DATA_DIR", str(tmp_path / "conversations"))
+    proj_dir = tmp_path / "secret_repo"
+    proj_dir.mkdir()
+    proj = projects_store.create_project(
+        name="Secret Repo",
+        path=str(proj_dir),
+        instructions="ONLY DISCUSS SECRET REPO",
+        read_only=True,
+    )
+
+    fake_claude = _make_executable(
+        tmp_path / "fake_claude_dr.py",
+        """#!/usr/bin/env python3
+import json, os, sys
+if "--version" in sys.argv:
+    print("claude-code 2.5.0-test")
+    sys.exit(0)
+stdin_data = sys.stdin.read()
+if "FINAL RANKING:" in stdin_data and "STAGE 2 - Peer Rankings:" not in stdin_data:
+    text = "Response A is stronger.\\n\\nFINAL RANKING:\\n1. Response A\\n2. Response B"
+else:
+    text = f"CLAUDE CWD={os.getcwd()} ARGS={' '.join(sys.argv[1:])} HAS_DR={'DEEP RESEARCH MODE' in stdin_data} HAS_SECRET={'ONLY DISCUSS SECRET REPO' in stdin_data}"
+print(json.dumps({"result": text, "session_id": "s_dr"}))
+""",
+    )
+    fake_codex = _make_executable(
+        tmp_path / "fake_codex_dr.py",
+        """#!/usr/bin/env python3
+import json, os, sys
+if "--version" in sys.argv:
+    print("codex 0.175.0")
+    sys.exit(0)
+stdin_data = sys.stdin.read()
+if "FINAL RANKING:" in stdin_data:
+    text = "Response B is stronger.\\n\\nFINAL RANKING:\\n1. Response B\\n2. Response A"
+else:
+    text = f"CODEX CWD={os.getcwd()} ARGS={' '.join(sys.argv[1:])} HAS_DR={'DEEP RESEARCH MODE' in stdin_data} HAS_SECRET={'ONLY DISCUSS SECRET REPO' in stdin_data}"
+if "-o" in sys.argv:
+    out_path = sys.argv[sys.argv.index("-o") + 1]
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(text)
+print(json.dumps({"type": "thread.started", "thread_id": "thr_dr"}))
+""",
+    )
+
+    update_settings(
+        active_project_id=proj["id"],
+        enabled_providers={"cli-claude": True, "cli-codex": True},
+        local_cli_config={
+            "cli-claude": {"binary_path": str(fake_claude), "read_only": True},
+            "cli-codex": {"binary_path": str(fake_codex), "read_only": True},
+        },
+    )
+
+    client = TestClient(app)
+    resp = client.post(
+        "/api/ask",
+        json={
+            "content": "Compare FlashAttention-3 vs FlashAttention-4",
+            "models": ["cli-claude:default", "cli-codex:default"],
+            "chairman_model": "cli-claude:default",
+            "execution_mode": "full",
+            "deep_research": True,
+            "project_id": "__none__",
+            "timeout": 120,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["chairman_model"] == "cli-claude:default"
+    assert len(data["responses"]) == 2
+    by_model = {r["model"]: r["response"] for r in data["responses"]}
+
+    claude_s1 = by_model["cli-claude:default"]
+    assert "--allowedTools WebSearch,WebFetch" in claude_s1
+    assert "--permission-mode plan" in claude_s1
+    assert "HAS_DR=True" in claude_s1
+    assert "HAS_SECRET=False" in claude_s1
+    assert str(proj_dir) not in claude_s1
+
+    codex_s1 = by_model["cli-codex:default"]
+    assert 'web_search="live"' in codex_s1
+    assert "--sandbox read-only" in codex_s1
+    assert "HAS_DR=True" in codex_s1
+    assert "HAS_SECRET=False" in codex_s1
+    assert str(proj_dir) not in codex_s1
+
+    # Stage 3 synthesis should run without deep_research web-search flags
+    assert "HAS_DR=False" in data["response"]
+    assert "--allowedTools" not in data["response"]
+    assert len(data["rankings"]) == 2
+    assert data["aggregate_rankings"]
+

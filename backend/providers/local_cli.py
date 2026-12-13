@@ -134,6 +134,7 @@ def format_messages_for_cli(
     project_cwd: Optional[str] = None,
     project_instructions: str = "",
     read_only: bool = True,
+    deep_research: bool = False,
 ) -> str:
     """Serialize OpenAI-style chat messages into a single clean CLI prompt."""
     system_parts: List[str] = []
@@ -165,6 +166,19 @@ def format_messages_for_cli(
                 "and do NOT run destructive or state-changing shell commands."
             )
         sections.append(workspace_note)
+    elif deep_research and read_only:
+        sections.append(
+            "READ-ONLY RESEARCH MODE: Do NOT create, edit, delete, or modify any local files, "
+            "and do NOT run state-changing shell commands."
+        )
+
+    if deep_research:
+        sections.append(
+            "DEEP RESEARCH MODE: Actively use your web search and web fetch tools to gather "
+            "primary sources (arXiv papers, official technical reports, documentation, benchmarks, "
+            "and repositories). Cross-check claims, report concrete numbers and tradeoffs, and "
+            "cite full HTTP(S) URLs inline and in a References list."
+        )
 
     if project_instructions.strip():
         sections.append(f"Project instructions:\n{project_instructions.strip()}")
@@ -497,6 +511,7 @@ class LocalCliProvider(LLMProvider):
         project_instructions: str = "",
         read_only: Optional[bool] = None,
         ephemeral: Optional[bool] = None,
+        deep_research: bool = False,
     ) -> Dict[str, Any]:
         del temperature  # Local subscription CLIs manage sampling internally
 
@@ -516,8 +531,9 @@ class LocalCliProvider(LLMProvider):
             bool(cfg.get("ephemeral_sessions", False)) if ephemeral is None else bool(ephemeral)
         )
 
-        # Resolve project context if project_id was passed without an explicit cwd
-        if project_id and cwd is None:
+        # Resolve project context if project_id was passed without an explicit cwd.
+        # "__none__" explicitly isolates the run from any active workspace.
+        if project_id and project_id != "__none__" and cwd is None:
             from ..projects import resolve_project_context
 
             ctx = resolve_project_context(project_id)
@@ -543,6 +559,7 @@ class LocalCliProvider(LLMProvider):
             project_cwd=cwd,
             project_instructions=project_instructions,
             read_only=effective_read_only,
+            deep_research=deep_research,
         )
 
         tmp_output_path: Optional[str] = None
@@ -555,6 +572,8 @@ class LocalCliProvider(LLMProvider):
                     cmd.extend(["--permission-mode", "plan"])
                 else:
                     cmd.extend(["--permission-mode", "dontAsk"])
+                if deep_research:
+                    cmd.extend(["--allowedTools", "WebSearch,WebFetch"])
                 if effective_ephemeral:
                     cmd.append("--no-session-persistence")
                 rc, stdout, stderr = await _run_subprocess(
@@ -578,6 +597,8 @@ class LocalCliProvider(LLMProvider):
                     "-o",
                     tmp_output_path,
                 ]
+                if deep_research:
+                    cmd.extend(["-c", 'web_search="live"'])
                 if use_explicit_model:
                     cmd.extend(["--model", bare_model])
                 if cwd:

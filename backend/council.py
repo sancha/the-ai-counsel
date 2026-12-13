@@ -3,6 +3,7 @@
 from typing import List, Dict, Any, Optional
 import asyncio
 import logging
+import os
 import re
 from .config import get_council_models, get_chairman_model
 from .costs import attach_cost
@@ -87,6 +88,23 @@ def _resolve_active_project_id(conversation_id: Optional[str]) -> Optional[str]:
         return None
 
 
+DEEP_RESEARCH_MIN_TIMEOUT = 600.0
+
+
+def _deep_research_timeout(provider_name: str) -> float:
+    """Resolve minimum timeout for deep-research calls (env override or 600s floor)."""
+    raw = (os.getenv("LLM_COUNCIL_DEEP_RESEARCH_TIMEOUT") or "").strip()
+    floor = DEEP_RESEARCH_MIN_TIMEOUT
+    if raw:
+        try:
+            parsed = float(raw)
+            if parsed > 0:
+                floor = min(parsed, 3600.0)
+        except ValueError:
+            pass
+    return max(request_timeout(provider_name), floor)
+
+
 async def query_model(
     model: str,
     messages: List[Dict[str, str]],
@@ -95,15 +113,17 @@ async def query_model(
     *,
     conversation_id: Optional[str] = None,
     project_id: Optional[str] = None,
+    deep_research: bool = False,
 ) -> Dict[str, Any]:
     """Dispatch query to appropriate provider.
 
     `timeout=None` resolves the configured per-provider timeout. Callers that
     pass an explicit value keep it -- preflight deliberately uses a short one.
     """
+    provider_name = get_provider_name_for_model(model)
     provider = get_provider_for_model(model)
     if timeout is None:
-        timeout = request_timeout(get_provider_name_for_model(model))
+        timeout = _deep_research_timeout(provider_name) if deep_research else request_timeout(provider_name)
     if isinstance(provider, OpenCodeProvider):
         response = await provider.query(
             model,
@@ -113,13 +133,19 @@ async def query_model(
             session_id=conversation_id,
         )
     elif isinstance(provider, LocalCliProvider):
-        effective_project_id = project_id if project_id is not None else _resolve_active_project_id(conversation_id)
+        if project_id == "__none__":
+            effective_project_id = "__none__"
+        elif project_id is not None:
+            effective_project_id = project_id
+        else:
+            effective_project_id = _resolve_active_project_id(conversation_id)
         response = await provider.query(
             model,
             messages,
             timeout,
             temperature,
             project_id=effective_project_id,
+            deep_research=deep_research,
         )
     else:
         response = await provider.query(model, messages, timeout, temperature)
@@ -206,6 +232,9 @@ async def stage1_collect_responses(
     per_model_messages: "Dict[str, List[Dict[str, str]]] | None" = None,
     *,
     conversation_id: Optional[str] = None,
+    project_id: Optional[str] = None,
+    deep_research: bool = False,
+    timeout: Optional[float] = None,
 ) -> Any:
     """
     Stage 1: Collect individual responses from all council models.
@@ -267,8 +296,11 @@ async def stage1_collect_responses(
             return m, await query_model(
                 m,
                 model_msgs,
+                timeout=timeout,
                 temperature=council_temp,
                 conversation_id=conversation_id,
+                project_id=project_id,
+                deep_research=deep_research,
             )
         except Exception as e:
             return m, {"error": True, "error_message": str(e)}
@@ -350,6 +382,8 @@ async def stage2_collect_rankings(
     prompt_override: "str | None" = None,
     *,
     conversation_id: Optional[str] = None,
+    project_id: Optional[str] = None,
+    timeout: Optional[float] = None,
 ) -> Any: # Returns an async generator
     """
     Stage 2: Collect peer rankings from all council models.
@@ -430,8 +464,10 @@ async def stage2_collect_rankings(
             return m, await query_model(
                 m,
                 messages,
+                timeout=timeout,
                 temperature=stage2_temp,
                 conversation_id=conversation_id,
+                project_id=project_id,
             )
         except Exception as e:
             return m, {"error": True, "error_message": str(e)}
@@ -538,6 +574,8 @@ async def stage3_synthesize_final(
     prompt_override: "str | None" = None,
     *,
     conversation_id: Optional[str] = None,
+    project_id: Optional[str] = None,
+    timeout: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Stage 3: Chairman synthesizes final response.
@@ -605,8 +643,10 @@ async def stage3_synthesize_final(
         response = await query_model(
             chairman_model,
             messages,
+            timeout=timeout,
             temperature=chairman_temp,
             conversation_id=conversation_id,
+            project_id=project_id,
         )
 
         # Check for error in response
