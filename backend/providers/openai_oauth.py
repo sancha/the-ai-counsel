@@ -269,14 +269,19 @@ class OpenAIOauthProvider(LLMProvider):
             budget_note = None
             if normalized_stage == "stage1":
                 budget_note = (
-                    "Output budget: Be dense, rigorous, and concise. Target roughly 2,000-3,500 words "
-                    "(avoid sprawling repetition), and if using web search, run at most 3-5 targeted queries "
+                    "Output budget: Be dense, rigorous, and concise (target under ~2,600 words; "
+                    "avoid sprawling repetition), and if using web search, run at most 3-5 targeted queries "
                     "for primary sources rather than exhaustive browsing."
                 )
             elif normalized_stage == "stage2":
                 budget_note = (
-                    "Output budget: Keep your peer critique sharp and concise (~500-800 words total) "
+                    "Output budget: Keep your peer critique sharp and concise (under ~700 words total) "
                     "before the exact FINAL RANKING block."
+                )
+            elif normalized_stage == "stage3":
+                budget_note = (
+                    "Output budget: Keep the final synthesis thorough yet crisp (under ~3,500 words; "
+                    "avoid padding or repetition)."
                 )
             elif normalized_stage in ("utility", "preflight"):
                 budget_note = "Reply concisely with no extra preamble."

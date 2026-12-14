@@ -309,6 +309,7 @@ async def stage1_collect_responses(
 
     if messages_override is None and per_model_messages is None:
         prompt = apply_response_language(prompt, settings.response_language)
+        prompt += _stage_budget_guidance("stage1")
 
     if messages_override is not None:
         messages = messages_override
@@ -410,16 +411,76 @@ async def stage1_collect_responses(
 
 
 DEFAULT_STAGE2_MAX_CHARS_PER_RESPONSE = 16000
+DEFAULT_STAGE2_MAX_WORDS = 700
+DEFAULT_STAGE3_MAX_WORDS = 3500
+
+
+def _stage2_max_chars() -> int:
+    raw = (os.getenv("LLM_COUNCIL_STAGE2_MAX_CHARS_PER_RESPONSE") or "").strip()
+    try:
+        return int(raw) if raw else DEFAULT_STAGE2_MAX_CHARS_PER_RESPONSE
+    except ValueError:
+        return DEFAULT_STAGE2_MAX_CHARS_PER_RESPONSE
+
+
+def _stage_budget_guidance(stage: str) -> str:
+    """Return concise output-length guidance aligned with configured stage truncation limits."""
+    enabled = (os.getenv("LLM_COUNCIL_PROMPT_BUDGETS", "1") or "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+    if not enabled:
+        return ""
+
+    if stage == "stage1":
+        max_chars = _stage2_max_chars()
+        if max_chars <= 0:
+            return ""
+        raw_words = (os.getenv("LLM_COUNCIL_STAGE1_MAX_WORDS") or "").strip()
+        try:
+            max_words = int(raw_words) if raw_words else max(500, int(round(max_chars / 6, -2)))
+        except ValueError:
+            max_words = max(500, int(round(max_chars / 6, -2)))
+        return (
+            f"\n\nLength budget: Keep your response dense, rigorous, and under ~{max_words:,} words "
+            f"(~{max_chars:,} characters) so it is evaluated in full without truncation; avoid filler or repetition."
+        )
+
+    if stage == "stage2":
+        raw_words = (os.getenv("LLM_COUNCIL_STAGE2_MAX_WORDS") or "").strip()
+        try:
+            max_words = int(raw_words) if raw_words else DEFAULT_STAGE2_MAX_WORDS
+        except ValueError:
+            max_words = DEFAULT_STAGE2_MAX_WORDS
+        if max_words <= 0:
+            return ""
+        return (
+            f"\n\nLength budget: Keep your peer critique concise and sharp (under ~{max_words:,} words total) "
+            "before the exact FINAL RANKING block."
+        )
+
+    if stage == "stage3":
+        raw_words = (os.getenv("LLM_COUNCIL_STAGE3_MAX_WORDS") or "").strip()
+        try:
+            max_words = int(raw_words) if raw_words else DEFAULT_STAGE3_MAX_WORDS
+        except ValueError:
+            max_words = DEFAULT_STAGE3_MAX_WORDS
+        if max_words <= 0:
+            return ""
+        return (
+            f"\n\nLength budget: Keep the final synthesis thorough yet crisp (under ~{max_words:,} words; "
+            "avoid padding or repetition)."
+        )
+
+    return ""
 
 
 def _truncate_for_ranking(text: str, max_chars: Optional[int] = None) -> str:
     """Trim oversized Stage 1 dossiers before Stage 2 ranking, keeping head + references tail."""
     if max_chars is None:
-        raw = (os.getenv("LLM_COUNCIL_STAGE2_MAX_CHARS_PER_RESPONSE") or "").strip()
-        try:
-            max_chars = int(raw) if raw else DEFAULT_STAGE2_MAX_CHARS_PER_RESPONSE
-        except ValueError:
-            max_chars = DEFAULT_STAGE2_MAX_CHARS_PER_RESPONSE
+        max_chars = _stage2_max_chars()
     if max_chars <= 0 or not text or len(text) <= max_chars:
         return text
     head_len = int(max_chars * 0.8)
@@ -508,6 +569,8 @@ async def stage2_collect_rankings(
             )
 
     ranking_prompt = apply_response_language(ranking_prompt, settings.response_language)
+    if not prompt_override:
+        ranking_prompt += _stage_budget_guidance("stage2")
 
     messages = [{"role": "user", "content": ranking_prompt}]
 
@@ -685,6 +748,8 @@ async def stage3_synthesize_final(
 
     from .prompts import STAGE3_PROMPT_DEFAULT
     chairman_prompt = apply_response_language(chairman_prompt, settings.response_language)
+    if not prompt_override:
+        chairman_prompt += _stage_budget_guidance("stage3")
 
     # Check if we are using the default prompt (or if it's empty/None, which falls back to default)
     is_default_prompt = (not settings.stage3_prompt) or (settings.stage3_prompt.strip() == STAGE3_PROMPT_DEFAULT.strip())
