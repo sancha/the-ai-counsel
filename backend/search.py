@@ -170,6 +170,46 @@ def detect_query_intent(query: str) -> str:
 # SMART QUERY OPTIMIZER
 # =============================================================================
 
+def _extract_core_search_text(user_query: str) -> str:
+    """Strip research-prompt boilerplate, URLs, and markdown noise before query building."""
+    text = (user_query or "").strip()
+    if not text:
+        return ""
+
+    # If the prompt wraps the real question/topic after an instruction preamble
+    # (e.g. "Conduct a thorough...:\n\nQuestion: ..."), jump straight to the body.
+    labeled = re.search(
+        r"(?:^|\n)\s*(?:question|topic|research\s+question|query|prompt)\s*:\s*(.+)",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if labeled:
+        candidate = labeled.group(1).strip()
+        # Drop trailing boilerplate sections like "Research and writing standards:"
+        candidate = re.split(
+            r"\n\s*(?:research\s+and\s+writing\s+standards|writing\s+standards|requirements|constraints|instructions|output\s+format)\s*:",
+            candidate,
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )[0].strip()
+        if len(candidate) >= 10:
+            text = candidate
+
+    # Remove raw URLs (referenced URLs are fetched directly by _merge_referenced_url_context)
+    text = re.sub(r"https?://\S+", " ", text)
+    # Remove markdown formatting & structural labels
+    text = re.sub(r"[*_`#]+", " ", text)
+    text = re.sub(
+        r"\b(?:framing\s*&\s*goal|core\s+observation|central\s+goal|requested\s+perspective)\s*:?",
+        " ",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"(?:^|\s)[-\u2022]\s+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
 def optimize_search_query(user_query: str) -> Dict:
     """
     Transform a user query into optimized search queries.
@@ -183,18 +223,20 @@ def optimize_search_query(user_query: str) -> Dict:
             "entities": ["extracted", "key", "terms"]
         }
     """
+    core_text = _extract_core_search_text(user_query) or user_query.strip()
+
     # Detect intent first
-    intent = detect_query_intent(user_query)
+    intent = detect_query_intent(core_text)
     
     # Clean the query - remove conversational fluff
-    cleaned = user_query.strip()
+    cleaned = core_text
     for pattern in CONVERSATIONAL_FLUFF:
         cleaned = re.sub(pattern, '', cleaned, flags=re.IGNORECASE)
     cleaned = cleaned.strip()
     
-    # If cleaning removed too much, use original
+    # If cleaning removed too much, use original core text
     if len(cleaned) < 5:
-        cleaned = user_query.strip()
+        cleaned = core_text
     
     # Remove role-play patterns
     cleaned = re.sub(
@@ -227,6 +269,13 @@ def optimize_search_query(user_query: str) -> Dict:
         if re.match(r'^[\$€£]?\d+[\.,]?\d*[%]?$', word):
             entities.append(word)
     
+    # For long multi-sentence briefs, extract concise search keywords instead of
+    # blindly slicing the first 150 chars mid-sentence.
+    if len(cleaned) > 150:
+        kw = extract_search_keywords(cleaned, max_keywords=8)
+        if kw and len(kw) < len(cleaned):
+            cleaned = kw
+
     # Build optimized queries
     web_query = cleaned
     news_query = cleaned
@@ -245,9 +294,11 @@ def optimize_search_query(user_query: str) -> Dict:
         # Keep as-is, comparison queries usually work well
         pass
     
-    # Truncate to reasonable length for search engines
-    web_query = web_query[:150].strip()
-    news_query = news_query[:150].strip()
+    # Truncate to reasonable length on a word boundary for search engines
+    if len(web_query) > 150:
+        web_query = web_query[:150].rsplit(" ", 1)[0].strip()
+    if len(news_query) > 150:
+        news_query = news_query[:150].rsplit(" ", 1)[0].strip()
     
     logger.info(f"Query optimization: intent={intent}, web_query='{web_query[:50]}...'")
     
@@ -1093,6 +1144,86 @@ async def _fetch_with_jina(url: str, timeout: float = 25.0) -> Optional[str]:
     except Exception as e:
         logger.warning(f"Failed to fetch content via Jina for {url}: {e}")
         return None
+
+
+_URL_EXTRACT_RE = re.compile(r"https?://[^\s<>\"'()\[\]{}]+", re.IGNORECASE)
+_HTML_SCRIPT_STYLE_RE = re.compile(r"<(script|style|noscript)[^>]*>.*?</\1>", re.I | re.S)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def extract_urls_from_text(text: str, max_urls: int = 3) -> List[str]:
+    """Extract unique http(s) URLs referenced directly in a user prompt."""
+    if not text:
+        return []
+    seen = set()
+    urls: List[str] = []
+    for match in _URL_EXTRACT_RE.findall(text):
+        cleaned = match.rstrip(".,;:!?")
+        if cleaned and cleaned not in seen and _is_safe_fetch_url(cleaned):
+            seen.add(cleaned)
+            urls.append(cleaned)
+            if len(urls) >= max_urls:
+                break
+    return urls
+
+
+async def _fetch_url_direct_fallback(url: str, timeout: float = 15.0) -> Optional[str]:
+    """Best-effort direct HTTP fetch + HTML text extraction when Jina Reader fails."""
+    if not _is_safe_fetch_url(url):
+        return None
+    try:
+        client = get_async_client()
+        resp = await client.get(
+            url,
+            headers={"User-Agent": "the-ai-counsel/1.0"},
+            follow_redirects=True,
+            timeout=timeout,
+        )
+        if resp.status_code >= 400:
+            return None
+        ctype = resp.headers.get("content-type", "").lower()
+        if "html" in ctype:
+            cleaned = _HTML_SCRIPT_STYLE_RE.sub(" ", resp.text)
+            cleaned = re.sub(r"</?(p|div|br|li|tr|h[1-6]|article|section)[^>]*>", "\n", cleaned, flags=re.I)
+            cleaned = _HTML_TAG_RE.sub(" ", cleaned)
+            import html as _html
+            cleaned = _html.unescape(cleaned)
+            lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in cleaned.splitlines()]
+            return "\n".join(ln for ln in lines if ln).strip()
+        return resp.text.strip()
+    except Exception as exc:
+        logger.warning("Direct URL fallback failed for %s: %s", url, exc)
+        return None
+
+
+async def fetch_referenced_urls(
+    text: str,
+    max_urls: int = 3,
+    max_chars_per_url: int = 12000,
+) -> str:
+    """Fetch readable content for any public URLs pasted directly into the prompt."""
+    urls = extract_urls_from_text(text, max_urls=max_urls)
+    if not urls:
+        return ""
+
+    async def _fetch_one(url: str) -> Optional[str]:
+        content = await _fetch_with_jina(url, timeout=18.0)
+        if not content or len(content.strip()) < 200:
+            fallback = await _fetch_url_direct_fallback(url, timeout=15.0)
+            if fallback and len(fallback.strip()) > len((content or "").strip()):
+                content = fallback
+        if not content or not content.strip():
+            return None
+        body = content.strip()
+        if len(body) > max_chars_per_url:
+            body = body[:max_chars_per_url] + "\n...[truncated]"
+        return f"URL: {url}\n{body}"
+
+    fetched = await asyncio.gather(*(_fetch_one(u) for u in urls), return_exceptions=True)
+    sections = [item for item in fetched if isinstance(item, str) and item]
+    if not sections:
+        return ""
+    return "=== Referenced Link Content ===\n\n" + "\n\n---\n\n".join(sections)
 
 
 async def _search_tavily(query: str, max_results: int = 5) -> str:

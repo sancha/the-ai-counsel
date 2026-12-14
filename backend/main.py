@@ -22,7 +22,7 @@ from .council import generate_conversation_title, generate_search_query, stage1_
 from .config import get_chairman_model, get_council_models
 from .costs import build_advisor_cost_report, build_council_cost_report, build_iterative_debate_cost_report
 from .model_preflight import build_preflight_error_message, preflight_models
-from .search import SPECSTREAM_API_URL, SearchProvider, perform_web_search
+from .search import SPECSTREAM_API_URL, SearchProvider, fetch_referenced_urls, perform_web_search
 from .settings import (
     get_settings,
     save_settings,
@@ -554,6 +554,22 @@ async def _fetch_search_context(
     return search_result["results"], search_query, search_result
 
 
+async def _merge_referenced_url_context(content: str, search_context: str = "") -> str:
+    """Automatically fetch readable content for any URLs pasted directly in the prompt."""
+    if os.getenv("LLM_COUNCIL_AUTO_FETCH_URLS", "1").strip().lower() in ("0", "false", "no", "off"):
+        return search_context
+    try:
+        url_context = await fetch_referenced_urls(content)
+    except Exception as exc:
+        logger.warning("Failed to auto-fetch referenced URLs: %s", exc)
+        return search_context
+    if not url_context:
+        return search_context
+    if search_context:
+        return f"{url_context}\n\n{search_context}"
+    return url_context
+
+
 def _build_chat_history(conversation: Dict[str, Any]) -> List[Dict[str, str]]:
     """Extract prior turns from a conversation into [{role, content}, ...] for multi-turn context."""
     history = []
@@ -824,6 +840,9 @@ async def delete_conversation(conversation_id: str):
     deleted = storage.delete_conversation(conversation_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    custom_provider = PROVIDERS.get("custom")
+    if hasattr(custom_provider, "cleanup_session"):
+        await custom_provider.cleanup_session(conversation_id)
     return {"status": "deleted"}
 
 
@@ -950,6 +969,8 @@ async def send_message_stream(conversation_id: str, body: SendMessageRequest, re
                 search_intent = search_result.get("intent", "unknown")
                 yield f"data: {json.dumps({'type': 'search_complete', 'data': {'search_query': search_query, 'extracted_query': extracted_query, 'search_context': search_context, 'provider': provider.value, 'intent': search_intent}})}\n\n"
                 await asyncio.sleep(0.05)
+
+            search_context = await _merge_referenced_url_context(body.content, search_context)
 
             # Stage 1: Collect responses
             _active_runs[conversation_id]["stage"] = "stage1"
@@ -1217,6 +1238,8 @@ async def send_debate_message_stream(conversation_id: str, body: SendMessageRequ
                 search_intent = search_result.get("intent", "unknown")
                 yield f"data: {json.dumps({'type': 'search_complete', 'data': {'search_query': search_query, 'extracted_query': extracted_query, 'search_context': search_context, 'provider': provider.value, 'intent': search_intent}})}\n\n"
                 await asyncio.sleep(0.05)
+
+            search_context = await _merge_referenced_url_context(body.content, search_context)
 
             settings = get_settings()
             effective_rounds = body.debate_rounds if body.debate_rounds is not None else settings.debate_rounds
@@ -1492,6 +1515,7 @@ async def start_debate_stream(conversation_id: str, body: StartDebateRequest, re
                 event = {"type": "advisor_search_complete", "data": {"search_query": search_query}}
                 _update_advisor_run(conversation_id, event)
                 yield f"data: {json.dumps(event)}\n\n"
+            search_context = await _merge_referenced_url_context(body.question, search_context)
 
             all_rounds = []
             verdict_data = None
@@ -1632,6 +1656,7 @@ async def send_message_sync(conversation_id: str, body: SendMessageRequest):
             settings,
             conversation_id=conversation_id,
         )
+    search_context = await _merge_referenced_url_context(body.content, search_context)
 
     result = await _run_council_pipeline(
         effective_content, body.execution_mode, search_context,
@@ -1704,6 +1729,7 @@ async def ask_oneshot(body: AskRequest):
             settings,
             conversation_id=conversation_id,
         )
+    search_context = await _merge_referenced_url_context(body.content, search_context)
 
     try:
         effective_content, attachments = _prepare_document_context(body.content, body.documents)
@@ -1716,16 +1742,21 @@ async def ask_oneshot(body: AskRequest):
             raise HTTPException(status_code=400, detail="timeout must be positive")
         effective_timeout = min(max(float(body.timeout), 10.0), 3600.0)
 
-    result = await _run_council_pipeline(
-        effective_content, body.execution_mode, search_context,
-        models_override=models, chairman_override=body.chairman_model,
-        preflight=False,
-        conversation_id=conversation_id,
-        project_id=body.project_id,
-        deep_research=body.deep_research,
-        allow_web_access=bool(body.web_search or body.deep_research or search_context),
-        timeout=effective_timeout,
-    )
+    try:
+        result = await _run_council_pipeline(
+            effective_content, body.execution_mode, search_context,
+            models_override=models, chairman_override=body.chairman_model,
+            preflight=False,
+            conversation_id=conversation_id,
+            project_id=body.project_id,
+            deep_research=body.deep_research,
+            allow_web_access=bool(body.web_search or body.deep_research or search_context),
+            timeout=effective_timeout,
+        )
+    finally:
+        custom_provider = PROVIDERS.get("custom")
+        if hasattr(custom_provider, "cleanup_session"):
+            await custom_provider.cleanup_session(conversation_id)
 
     conv_project_id = None
     conv_project_name = None

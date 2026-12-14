@@ -108,6 +108,7 @@ async def _preflight_one(
     error_message is None on success.
     """
     from .council import get_provider_for_model
+    from .providers.custom_openai import CustomOpenAIProvider
     from .providers.local_cli import LocalCliProvider
 
     try:
@@ -119,6 +120,10 @@ async def _preflight_one(
         err = await provider.preflight_check()
         return model, err, False, False, 0
 
+    if isinstance(provider, CustomOpenAIProvider) and provider.is_local_bridge():
+        err = await provider.preflight_check(model, timeout=timeout)
+        return model, err, False, False, 0
+
     messages = [{"role": "user", "content": PREFLIGHT_PROMPT}]
     try:
         result = await query_model(
@@ -127,6 +132,8 @@ async def _preflight_one(
             timeout=timeout,
             temperature=0.0,
             conversation_id=conversation_id,
+            stage="preflight",
+            ephemeral=True,
         )
     except asyncio.TimeoutError:
         return model, None, True, False, 0

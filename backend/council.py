@@ -121,6 +121,8 @@ async def query_model(
     project_id: Optional[str] = None,
     deep_research: bool = False,
     allow_web_access: bool = False,
+    stage: Optional[str] = None,
+    ephemeral: bool = False,
 ) -> Dict[str, Any]:
     """Dispatch query to appropriate provider.
 
@@ -154,6 +156,27 @@ async def query_model(
             project_id=effective_project_id,
             deep_research=deep_research,
             allow_web_access=allow_web_access,
+        )
+    elif isinstance(provider, OpenAIOauthProvider):
+        response = await provider.query(
+            model,
+            messages,
+            timeout,
+            temperature,
+            conversation_id=conversation_id,
+            stage=stage,
+            deep_research=deep_research,
+        )
+    elif isinstance(provider, CustomOpenAIProvider):
+        response = await provider.query(
+            model,
+            messages,
+            timeout,
+            temperature,
+            conversation_id=conversation_id,
+            stage=stage,
+            deep_research=deep_research,
+            ephemeral=ephemeral,
         )
     else:
         response = await provider.query(model, messages, timeout, temperature)
@@ -312,6 +335,7 @@ async def stage1_collect_responses(
                 project_id=project_id,
                 deep_research=deep_research,
                 allow_web_access=effective_web_access,
+                stage="stage1",
             )
         except Exception as e:
             return m, {"error": True, "error_message": str(e)}
@@ -385,6 +409,29 @@ async def stage1_collect_responses(
         raise
 
 
+DEFAULT_STAGE2_MAX_CHARS_PER_RESPONSE = 16000
+
+
+def _truncate_for_ranking(text: str, max_chars: Optional[int] = None) -> str:
+    """Trim oversized Stage 1 dossiers before Stage 2 ranking, keeping head + references tail."""
+    if max_chars is None:
+        raw = (os.getenv("LLM_COUNCIL_STAGE2_MAX_CHARS_PER_RESPONSE") or "").strip()
+        try:
+            max_chars = int(raw) if raw else DEFAULT_STAGE2_MAX_CHARS_PER_RESPONSE
+        except ValueError:
+            max_chars = DEFAULT_STAGE2_MAX_CHARS_PER_RESPONSE
+    if max_chars <= 0 or not text or len(text) <= max_chars:
+        return text
+    head_len = int(max_chars * 0.8)
+    tail_len = max_chars - head_len
+    omitted = len(text) - max_chars
+    return (
+        f"{text[:head_len].rstrip()}\n\n"
+        f"[... {omitted:,} characters omitted for concise peer ranking ...]\n\n"
+        f"{text[-tail_len:].lstrip()}"
+    )
+
+
 async def stage2_collect_rankings(
     user_query: str,
     stage1_results: List[Dict[str, Any]],
@@ -421,9 +468,9 @@ async def stage2_collect_rankings(
     # Yield the mapping first so the caller has it
     yield label_to_model
 
-    # Build the ranking prompt
+    # Build the ranking prompt (cap oversized Stage 1 dossiers so Stage 2 doesn't blow token budgets)
     responses_text = "\n\n".join([
-        f"Response {label}:\n{result['response']}"
+        f"Response {label}:\n{_truncate_for_ranking(result['response'])}"
         for label, result in zip(labels, successful_results)
     ])
 
@@ -482,6 +529,7 @@ async def stage2_collect_rankings(
                 conversation_id=conversation_id,
                 project_id=project_id,
                 allow_web_access=effective_web_access,
+                stage="stage2",
             )
         except Exception as e:
             return m, {"error": True, "error_message": str(e)}
@@ -678,6 +726,7 @@ async def stage3_synthesize_final(
             conversation_id=conversation_id,
             project_id=project_id,
             allow_web_access=effective_web_access,
+            stage="stage3",
         )
 
         # Check for error in response
@@ -881,6 +930,8 @@ async def generate_conversation_title(
             messages,
             temperature=0.3,
             conversation_id=conversation_id,
+            stage="utility",
+            ephemeral=True,
         )
         if response and not response.get('error'):
             title = clean_generated_short_text(response.get('content', ''), fallback=user_query)
@@ -926,6 +977,8 @@ async def generate_search_query(
             messages,
             temperature=0.1,
             conversation_id=conversation_id,
+            stage="utility",
+            ephemeral=True,
         )
         if response and not response.get('error'):
             query = clean_generated_short_text(response.get('content', ''), fallback=user_query, max_length=100)

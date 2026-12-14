@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -226,7 +227,12 @@ class OpenAIOauthProvider(LLMProvider):
         messages: List[Dict[str, str]],
         timeout: float = 120.0,
         temperature: float = 0.7,
+        *,
+        conversation_id: Optional[str] = None,
+        stage: Optional[str] = None,
+        deep_research: bool = False,
     ) -> Dict[str, Any]:
+        del temperature
         cred = get_oauth_credential("openai-oauth")
         if not cred:
             return {"error": True, "error_message": "ChatGPT OAuth not connected"}
@@ -252,6 +258,31 @@ class OpenAIOauthProvider(LLMProvider):
         if account_id:
             headers["ChatGPT-Account-Id"] = account_id
 
+        normalized_stage = (stage or "").strip().lower()
+        concise_budget = (os.getenv("OPENAI_OAUTH_CONCISE_BUDGET", "1") or "1").strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
+        if concise_budget:
+            budget_note = None
+            if normalized_stage == "stage1":
+                budget_note = (
+                    "Output budget: Be dense, rigorous, and concise. Target roughly 2,000-3,500 words "
+                    "(avoid sprawling repetition), and if using web search, run at most 3-5 targeted queries "
+                    "for primary sources rather than exhaustive browsing."
+                )
+            elif normalized_stage == "stage2":
+                budget_note = (
+                    "Output budget: Keep your peer critique sharp and concise (~500-800 words total) "
+                    "before the exact FINAL RANKING block."
+                )
+            elif normalized_stage in ("utility", "preflight"):
+                budget_note = "Reply concisely with no extra preamble."
+            if budget_note:
+                instructions = f"{instructions}\n\n{budget_note}" if instructions else budget_note
+
         payload: Dict[str, Any] = {
             "model": model,
             "input": input_items,
@@ -260,18 +291,41 @@ class OpenAIOauthProvider(LLMProvider):
         }
         if instructions:
             payload["instructions"] = instructions
+        if conversation_id and normalized_stage != "preflight":
+            payload["prompt_cache_key"] = f"counsel:{conversation_id}"
+        reasoning_effort = (os.getenv("OPENAI_OAUTH_REASONING_EFFORT") or "").strip().lower()
+        if normalized_stage in ("stage2", "utility", "preflight"):
+            if reasoning_effort:
+                payload["reasoning"] = {"effort": "low"}
+        elif reasoning_effort:
+            payload["reasoning"] = {"effort": reasoning_effort}
+        web_search_mode = (os.getenv("OPENAI_OAUTH_WEB_SEARCH") or "").strip().lower()
+        enable_web_search = web_search_mode == "always" or (
+            web_search_mode in ("1", "true", "yes", "on") and bool(deep_research)
+        )
+        if enable_web_search and normalized_stage not in ("stage2", "stage3", "utility", "preflight"):
+            payload["tools"] = [{"type": "web_search"}]
 
         flags = model_transport_flags(model)
+        ws_error: Optional[Dict[str, Any]] = None
         if flags.get("prefer_websockets") or flags.get("use_responses_lite"):
             try:
-                return await query_codex_responses_websocket(
+                ws_res = await query_codex_responses_websocket(
                     payload=payload,
                     headers=headers,
                     timeout=timeout,
                     use_responses_lite=bool(flags.get("use_responses_lite")),
                 )
             except Exception as e:
-                return {"error": True, "error_message": describe_exception(e, timeout)}
+                ws_res = {"error": True, "error_message": describe_exception(e, timeout)}
+            if not ws_res.get("error"):
+                return ws_res
+            ws_error = ws_res
+            logger.warning(
+                "ChatGPT OAuth WebSocket failed for %s (%s) — falling back to HTTP SSE",
+                model,
+                ws_res.get("error_message"),
+            )
 
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
@@ -322,6 +376,11 @@ class OpenAIOauthProvider(LLMProvider):
                             return {
                                 "error": True,
                                 "error_message": "ChatGPT OAuth returned empty response",
+                            }
+                        if ws_error is not None:
+                            _MODEL_TRANSPORT[model] = {
+                                "prefer_websockets": False,
+                                "use_responses_lite": False,
                             }
                         return {"content": content, "usage": usage, "error": False}
 
